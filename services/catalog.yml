@@ -1,0 +1,22 @@
+version: 1
+services:
+  iam:
+    repository: iam-service
+    deployment: docker-compose.production.yml
+    compose_service: web
+    upstream:
+      service: iam
+      port: 8000
+      network: backend
+    status: available
+    dependencies: []
+    data:
+      compose_volume: postgres_data
+      isolated_per_platform: true
+  erp:
+    repository: erp-service
+    deployment: pending
+    status: planned
+    dependencies: []
+    data:
+      isolated_per_platform: true

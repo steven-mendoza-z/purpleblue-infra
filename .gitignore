@@ -1,0 +1,13 @@
+# Ansible inventory and vault data
+ansible/inventory/production/hosts.yml
+ansible/group_vars/vault.yml
+*.retry
+
+# Local credentials and generated caches
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+__pycache__/
+*.py[cod]

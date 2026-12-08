@@ -1,0 +1,18 @@
+version: 1
+repositories:
+  steven-mendoza-z/iam-service:
+    environments:
+      production:
+        github_environment: Production
+        targets:
+          iam:
+            project: iam-service
+            config_path: /etc/iam-service/backup-sys.env
+  steven-mendoza-z/purpleblue-services:
+    environments:
+      production:
+        github_environment: PurpleblueProduction
+        targets:
+          iam:
+            project: iam-service
+            config_path: /etc/iam-service/backup-sys.env

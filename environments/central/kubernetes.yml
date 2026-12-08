@@ -1,0 +1,29 @@
+version: 1
+platform_id: purpleblue
+environment: production
+namespace: purpleblue-production
+services:
+  - iam
+workloads:
+  iam:
+    replicas: 1
+    placement:
+      mode: colocate
+      node_selector:
+        purpleblue.io/pool: shared
+    values_file: kubernetes/central/iam-values.yml
+    backup_values_file: kubernetes/central/backup-iam-values.yml
+gateway:
+  replicas: 1
+  egress_cidrs: []
+  placement:
+    mode: colocate
+    node_selector:
+      purpleblue.io/pool: shared
+  values_file: kubernetes/central/gateway-values.yml
+datastores:
+  iam-postgresql:
+    mode: external
+    host: db.purpleblue.internal
+    port: 5432
+    egress_cidrs: []

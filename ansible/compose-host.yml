@@ -1,0 +1,122 @@
+---
+- name: Prepare a Docker Compose deployment host
+  hosts: compose_hosts
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Validate the host and pinned Docker package versions
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution in ['Ubuntu', 'Debian']
+          - ansible_service_mgr == 'systemd'
+          - purpleblue_deploy_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - purpleblue_deploy_authorized_key is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+')
+          - docker_ce_version | length > 0
+          - docker_ce_cli_version | length > 0
+          - containerd_io_version | length > 0
+          - docker_compose_plugin_version | length > 0
+        fail_msg: >-
+          Use Ubuntu/Debian with systemd and provide an authorized SSH public key
+          plus exact Docker package versions in the host/group variables.
+
+    - name: Map Ansible CPU architecture to Docker repository architecture
+      ansible.builtin.set_fact:
+        docker_repository_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, '') }}"
+
+    - name: Reject unsupported CPU architecture
+      ansible.builtin.assert:
+        that:
+          - docker_repository_arch in ['amd64', 'arm64']
+
+    - name: Install repository prerequisites
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+        state: present
+        update_cache: true
+
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Docker repository signing key
+      ansible.builtin.get_url:
+        url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure Docker APT repository
+      ansible.builtin.apt_repository:
+        repo: >-
+          deb [arch={{ docker_repository_arch }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/{{ ansible_distribution | lower }}
+          {{ ansible_distribution_release }} stable
+        filename: docker
+        state: present
+        update_cache: true
+
+    - name: Install exact Docker Engine and Compose package versions
+      ansible.builtin.apt:
+        name:
+          - "docker-ce={{ docker_ce_version }}"
+          - "docker-ce-cli={{ docker_ce_cli_version }}"
+          - "containerd.io={{ containerd_io_version }}"
+          - "docker-compose-plugin={{ docker_compose_plugin_version }}"
+        state: present
+        allow_downgrade: false
+
+    - name: Enable Docker service
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create deployment account
+      ansible.builtin.user:
+        name: "{{ purpleblue_deploy_user }}"
+        create_home: true
+        shell: /bin/bash
+        groups: docker
+        append: true
+
+    - name: Install deployment SSH key
+      ansible.posix.authorized_key:
+        user: "{{ purpleblue_deploy_user }}"
+        key: "{{ purpleblue_deploy_authorized_key }}"
+        state: present
+        exclusive: false
+
+    - name: Grant passwordless sudo to the deployment account
+      ansible.builtin.copy:
+        content: "{{ purpleblue_deploy_user }} ALL=(root) NOPASSWD: ALL\n"
+        dest: "/etc/sudoers.d/90-{{ purpleblue_deploy_user }}-deploy"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Create shared Purpleblue deployment roots
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ purpleblue_deploy_user }}"
+        group: docker
+        mode: "0750"
+      loop:
+        - /srv/purpleblue
+        - /var/backups/purpleblue
+
+    - name: Create protected Purpleblue configuration root
+      ansible.builtin.file:
+        path: /etc/purpleblue
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"

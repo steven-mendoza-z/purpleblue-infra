@@ -1,0 +1,26 @@
+image:
+  tag: ""
+imagePullSecrets:
+  - name: ghcr-pull
+schedule: "0 3 * * *"
+timezone: Etc/UTC
+existingSecret: backup-iam-secrets
+config:
+  BACKUP_PROJECT: purpleblue-iam-production
+  BACKUP_EXECUTION_MODE: tcp
+  BACKUP_DATABASES: iam
+  BACKUP_DB_IAM_HOST: db.purpleblue.internal
+  BACKUP_DB_IAM_PORT: "5432"
+  BACKUP_DB_IAM_NAME: iam_service
+  BACKUP_DB_IAM_USER: iam_service
+  BACKUP_DIR: /backups
+  BACKUP_STORAGE_PROVIDER: r2
+  BACKUP_STORAGE_BUCKET: purpleblue-backups
+  BACKUP_STORAGE_PREFIX: iam/central
+  R2_ENDPOINT_URL: https://account-id.r2.cloudflarestorage.com
+  BACKUP_LOCAL_RETENTION_COUNT: "3"
+placement:
+  nodeSelector:
+    purpleblue.io/pool: application
+lockVolume:
+  size: 1Gi

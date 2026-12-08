@@ -1,0 +1,24 @@
+name: Deploy central Purpleblue services to Kubernetes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purpleblue-central-kubernetes-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.DEPLOYMENT_TARGET == 'kubernetes'
+    uses: ./.github/workflows/deploy-kubernetes.yml
+    with:
+      selection_manifest_path: environments/central/kubernetes.yml
+      service_manifest_path: environments/central/services.yml
+      routes_manifest_path: environments/central/routes.yml
+      backup_manifest_path: environments/central/backup-targets.yml
+      backup_environment_id: production
+      github_environment: PurpleblueProduction
+    secrets: inherit

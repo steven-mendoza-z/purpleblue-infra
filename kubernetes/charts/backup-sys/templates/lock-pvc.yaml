@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-locks
+spec:
+  accessModes:
+    - ReadWriteMany
+  {{- if .Values.lockVolume.storageClassName }}
+  storageClassName: {{ .Values.lockVolume.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.lockVolume.size }}

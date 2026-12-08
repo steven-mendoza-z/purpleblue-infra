@@ -1,0 +1,10 @@
+---
+# Exact package versions must exist in the selected Debian/Ubuntu Docker APT repo.
+docker_ce_version: ""
+docker_ce_cli_version: ""
+containerd_io_version: ""
+docker_compose_plugin_version: ""
+
+purpleblue_deploy_user: iam-deploy
+# Public key only; keep the private key in the protected GitHub Environment.
+purpleblue_deploy_authorized_key: "{{ vault_purpleblue_deploy_authorized_key }}"

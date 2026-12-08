@@ -1,0 +1,11 @@
+version: 1
+platform_id: purpleblue
+environment: production
+gateway:
+  project_id: purpleblue-central
+revisions:
+  iam_action: SET_FULL_40_CHARACTER_IAM_ACTION_SHA
+  iam_source: SET_FULL_40_CHARACTER_IAM_SOURCE_SHA
+  gateway: SET_FULL_40_CHARACTER_GATEWAY_SOURCE_SHA
+services:
+  - iam

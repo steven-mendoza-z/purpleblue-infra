@@ -1,0 +1,4 @@
+inventory/production/hosts.yml
+group_vars/vault.yml
+*.retry
+

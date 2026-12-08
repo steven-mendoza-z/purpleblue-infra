@@ -1,0 +1,38 @@
+all:
+  vars:
+    ansible_user: ubuntu
+    ansible_become: true
+    k3s_api_server_address: 10.20.0.10
+    k3s_api_server_port: 6443
+  children:
+    compose_hosts:
+      hosts:
+        purpleblue-compose:
+          ansible_host: 203.0.113.10
+    k3s_servers:
+      hosts:
+        purpleblue-control-01:
+          ansible_host: 10.20.0.10
+          k3s_node_ip: 10.20.0.10
+          purpleblue_node_labels:
+            - purpleblue.io/pool=shared
+    k3s_agents:
+      hosts:
+        # Add one entry per VM. Reuse the shared pool to allow co-location,
+        # or assign different pools for independent application placement.
+        # purpleblue-worker-01:
+        #   ansible_host: 10.20.0.11
+        #   k3s_node_ip: 10.20.0.11
+        #   purpleblue_node_labels:
+        #     - purpleblue.io/pool=shared
+        # purpleblue-edge-01:
+        #   ansible_host: 10.20.0.12
+        #   k3s_node_ip: 10.20.0.12
+        #   purpleblue_node_labels:
+        #     - purpleblue.io/pool=edge
+        # purpleblue-data-01:
+        #   ansible_host: 10.20.0.13
+        #   k3s_node_ip: 10.20.0.13
+        #   purpleblue_node_labels:
+        #     - purpleblue.io/pool=data
+

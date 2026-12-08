@@ -1,0 +1,402 @@
+name: Deploy Purpleblue services to Kubernetes
+
+on:
+  workflow_call:
+    inputs:
+      selection_manifest_path:
+        description: Caller repository Kubernetes workload manifest
+        required: true
+        type: string
+      service_manifest_path:
+        description: Caller repository Purpleblue service selection and pinned source SHAs
+        required: true
+        type: string
+      routes_manifest_path:
+        description: Caller repository Gateway routes
+        required: true
+        type: string
+      backup_manifest_path:
+        description: Authorized backup profiles for this caller
+        required: true
+        type: string
+      backup_environment_id:
+        required: true
+        type: string
+      github_environment:
+        description: Protected GitHub Environment containing deployment credentials
+        required: true
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      selection_json: ${{ steps.k8s.outputs.manifest_json }}
+      services_json: ${{ steps.k8s.outputs.services_json }}
+      services_selection: ${{ steps.k8s.outputs.services_selection }}
+      iam_source_sha: ${{ steps.k8s.outputs.iam_source_sha }}
+      gateway_source_sha: ${{ steps.k8s.outputs.gateway_source_sha }}
+    steps:
+      - name: Check out caller manifests
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - name: Check out Purpleblue catalog and validators
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/purpleblue-services
+          ref: ${{ github.workflow_sha }}
+          path: purpleblue-services
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned YAML parser
+        run: python -m pip install PyYAML==6.0.2
+      - name: Validate selection, routes and Kubernetes workloads
+        id: k8s
+        env:
+          SELECTION: ${{ inputs.selection_manifest_path }}
+          SERVICES: ${{ inputs.service_manifest_path }}
+          ROUTES: ${{ inputs.routes_manifest_path }}
+          CALLER_REPOSITORY: ${{ github.repository }}
+          ENVIRONMENT_ID: ${{ inputs.backup_environment_id }}
+          GITHUB_ENVIRONMENT: ${{ inputs.github_environment }}
+        run: |
+          set -euo pipefail
+          for path in "$SELECTION" "$SERVICES" "$ROUTES"; do
+            [[ "$path" =~ ^[A-Za-z0-9_./-]+\.ya?ml$ && "$path" != *..* ]]
+            test -f "caller/$path"
+          done
+          python purpleblue-services/scripts/validate_selection.py \
+            purpleblue-services/services/catalog.yml "caller/$SERVICES" "caller/$ROUTES"
+          python purpleblue-services/scripts/validate_kubernetes.py \
+            purpleblue-services/services/catalog.yml "caller/$SELECTION" >> "$GITHUB_OUTPUT"
+          python purpleblue-services/scripts/authorize_kubernetes_deployment.py \
+            purpleblue-services/kubernetes/deployment-authorizations.yml \
+            "caller/$SERVICES" "caller/$SELECTION" "$CALLER_REPOSITORY" \
+            "$ENVIRONMENT_ID" "$GITHUB_ENVIRONMENT"
+          python - "$SELECTION" <<'PY'
+          import sys
+          from pathlib import Path
+          import yaml
+          manifest = yaml.safe_load(Path("caller", sys.argv[1]).read_text(encoding="utf-8"))
+          for spec in [*manifest["workloads"].values(), manifest["gateway"]]:
+              path = Path(spec["values_file"])
+              if not (Path("caller") / path).is_file():
+                  raise SystemExit(f"values file does not exist: {path}")
+          for spec in manifest["workloads"].values():
+              path = Path(spec["backup_values_file"])
+              if not (Path("caller") / path).is_file():
+                  raise SystemExit(f"backup values file does not exist: {path}")
+          datastores = manifest.get("datastores", {})
+          for datastore in datastores.values():
+              if datastore.get("mode") == "in-cluster":
+                  path = Path(datastore["values_file"])
+                  if not (Path("caller") / path).is_file():
+                      raise SystemExit(f"datastore values file does not exist: {path}")
+          iam_values = yaml.safe_load(Path("caller", manifest["workloads"]["iam"]["values_file"]).read_text(encoding="utf-8"))
+          db = manifest.get("datastores", {}).get("iam-postgresql")
+          if not db:
+              raise SystemExit("datastores.iam-postgresql is required for the IAM workload")
+          iam_db = iam_values.get("postgresql", {})
+          runtime = iam_values.get("runtime", {})
+          if iam_db.get("host") != db.get("host") or str(iam_db.get("port", 5432)) != str(db.get("port", 5432)):
+              raise SystemExit("IAM Helm PostgreSQL host/port must match datastores.iam-postgresql")
+          if db.get("mode") == "in-cluster":
+              db_values = yaml.safe_load(Path("caller", db["values_file"]).read_text(encoding="utf-8"))
+              database = db_values.get("database", {})
+              if database.get("name") != runtime.get("POSTGRES_DB") or database.get("user") != runtime.get("POSTGRES_USER"):
+                  raise SystemExit("in-cluster PostgreSQL database name/user must match IAM runtime")
+              if database.get("existingSecret") != "iam-postgresql" or database.get("passwordKey") != "postgres_password":
+                  raise SystemExit("in-cluster PostgreSQL must use the pre-created iam-postgresql Secret")
+              if db_values.get("service", {}).get("port", 5432) != db.get("port", 5432):
+                  raise SystemExit("in-cluster PostgreSQL chart service port must match the selected datastore")
+          for service, spec in manifest["workloads"].items():
+              if service != "iam":
+                  continue
+              backup = yaml.safe_load(Path("caller", spec["backup_values_file"]).read_text(encoding="utf-8"))
+              config = backup.get("config", {})
+              if config.get("BACKUP_DB_IAM_HOST") != db.get("host") or str(config.get("BACKUP_DB_IAM_PORT", "5432")) != str(db.get("port", 5432)):
+                  raise SystemExit("IAM backup profile database host/port must match the selected datastore")
+              if config.get("BACKUP_DB_IAM_NAME") != runtime.get("POSTGRES_DB") or config.get("BACKUP_DB_IAM_USER") != runtime.get("POSTGRES_USER"):
+                  raise SystemExit("IAM backup database name/user must match the IAM runtime")
+          PY
+        working-directory: .
+
+  provision-datastores:
+    needs: validate
+    if: always() && needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.github_environment }}
+    concurrency:
+      group: purpleblue-kubernetes-${{ github.repository }}-${{ fromJSON(needs.validate.outputs.selection_json).namespace }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out caller manifests and datastore values
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - name: Check out Purpleblue policies
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/purpleblue-services
+          ref: ${{ github.workflow_sha }}
+          path: purpleblue-services
+          persist-credentials: false
+      - name: Check out pinned IAM chart source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/iam-service
+          ref: ${{ needs.validate.outputs.iam_source_sha }}
+          token: ${{ secrets.IAM_REPOSITORY_TOKEN }}
+          path: iam-service
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.17.3
+      - name: Configure scoped Kubernetes credentials
+        shell: bash
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$KUBECONFIG_CONTENT" > "$RUNNER_TEMP/purpleblue-kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/purpleblue-kubeconfig" >> "$GITHUB_ENV"
+          unset KUBECONFIG_CONTENT
+      - name: Provision explicitly selected in-cluster datastores
+        shell: bash
+        env:
+          MANIFEST_JSON: ${{ needs.validate.outputs.selection_json }}
+        run: |
+          set -euo pipefail
+          namespace="$(python -c 'import json,os; print(json.loads(os.environ["MANIFEST_JSON"])["namespace"])')"
+          kubectl get namespace "$namespace" >/dev/null
+          kubectl apply -n "$namespace" -f - <<'YAML'
+          apiVersion: v1
+          kind: ResourceQuota
+          metadata:
+            name: purpleblue-default
+          spec:
+            hard:
+              pods: "100"
+              requests.cpu: "16"
+              requests.memory: 32Gi
+              limits.cpu: "32"
+              limits.memory: 64Gi
+              persistentvolumeclaims: "20"
+              requests.storage: 500Gi
+          ---
+          apiVersion: v1
+          kind: LimitRange
+          metadata:
+            name: purpleblue-default
+          spec:
+            limits:
+              - type: Container
+                defaultRequest:
+                  cpu: 100m
+                  memory: 128Mi
+                default:
+                  memory: 1Gi
+          YAML
+          kubectl apply -n "$namespace" -f purpleblue-services/kubernetes/policies/namespace-network-policy.yml
+          if [[ "$(jq -r '.datastores["iam-postgresql"].mode' <<< "$MANIFEST_JSON")" == external ]]; then
+            cidrs="$(jq -c '.datastores["iam-postgresql"].egress_cidrs' <<< "$MANIFEST_JSON")"
+            port="$(jq -r '.datastores["iam-postgresql"].port' <<< "$MANIFEST_JSON")"
+            jq -n --argjson cidrs "$cidrs" --argjson port "$port" '{
+              apiVersion:"networking.k8s.io/v1",
+              kind:"NetworkPolicy",
+              metadata:{name:"allow-iam-and-backup-to-external-postgresql"},
+              spec:{
+                podSelector:{matchExpressions:[{key:"app.kubernetes.io/name",operator:"In",values:["iam-service","iam-service-outbox-worker","iam-service-migration","backup-sys"]}]},
+                policyTypes:["Egress"],
+                egress:[{to:[$cidrs[] | {ipBlock:{cidr:.}}],ports:[{protocol:"TCP",port:$port}] }]
+              }
+            }' | kubectl apply -n "$namespace" -f -
+          else
+            kubectl delete networkpolicy allow-iam-and-backup-to-external-postgresql \
+              --namespace "$namespace" --ignore-not-found
+          fi
+          gateway_cidrs="$(jq -c '.gateway.egress_cidrs' <<< "$MANIFEST_JSON")"
+          if [[ "$(jq 'length' <<< "$gateway_cidrs")" -gt 0 ]]; then
+            jq -n --argjson cidrs "$gateway_cidrs" '{
+              apiVersion:"networking.k8s.io/v1",
+              kind:"NetworkPolicy",
+              metadata:{name:"allow-gateway-to-external-redis"},
+              spec:{
+                podSelector:{matchLabels:{"app.kubernetes.io/name":"gateway"}},
+                policyTypes:["Egress"],
+                egress:[{to:[$cidrs[] | {ipBlock:{cidr:.}}],ports:[{protocol:"TCP",port:6379}]}]
+              }
+            }' | kubectl apply -n "$namespace" -f -
+          else
+            kubectl delete networkpolicy allow-gateway-to-external-redis \
+              --namespace "$namespace" --ignore-not-found
+          fi
+          while IFS= read -r database; do
+            [[ -n "$database" ]] || continue
+            id="$(jq -r '.id' <<< "$database")"
+            if [[ "$(jq -r '.mode' <<< "$database")" != in-cluster ]]; then
+              continue
+            fi
+            release="$(jq -r '.release' <<< "$database")"
+            values="$(jq -r '.values_file' <<< "$database")"
+            selector="$(jq -c '.placement.node_selector' <<< "$database")"
+            if helm status "$release" --namespace "$namespace" >/dev/null 2>&1; then
+              echo "PostgreSQL release $release already exists; leaving the database unchanged."
+              continue
+            fi
+            if kubectl get statefulset "$release-postgresql" --namespace "$namespace" >/dev/null 2>&1; then
+              echo "PostgreSQL StatefulSet $release-postgresql exists without its Helm release; refusing an unsafe takeover." >&2
+              exit 1
+            fi
+            helm install "$release" ./iam-service/charts/postgresql \
+              --namespace "$namespace" --values "caller/$values" \
+              --set-json "placement.nodeSelector=$selector" \
+              --wait --atomic --timeout 15m
+          done < <(jq -c '.datastores | to_entries[] | .key as $id | .value + {id:$id}' <<< "$MANIFEST_JSON")
+      - name: Remove temporary cluster credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/purpleblue-kubeconfig"
+
+  pre-deploy-backup:
+    needs: [validate, provision-datastores]
+    strategy:
+      fail-fast: false
+    uses: ./.github/workflows/backup-kubernetes.yml
+    with:
+      manifest_path: ${{ inputs.backup_manifest_path }}
+      kubernetes_manifest_path: ${{ inputs.selection_manifest_path }}
+      environment_id: ${{ inputs.backup_environment_id }}
+      operation: pre-deploy
+      selection: ${{ needs.validate.outputs.services_selection }}
+    secrets: inherit
+  deploy:
+    needs: [validate, provision-datastores, pre-deploy-backup]
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.github_environment }}
+    concurrency:
+      group: purpleblue-kubernetes-${{ github.repository }}-${{ fromJSON(needs.validate.outputs.selection_json).namespace }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out caller manifests and values
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - name: Check out Purpleblue capacity validator
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/purpleblue-services
+          ref: ${{ github.workflow_sha }}
+          path: purpleblue-services
+          persist-credentials: false
+      - name: Check out pinned IAM source and Helm chart
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/iam-service
+          ref: ${{ needs.validate.outputs.iam_source_sha }}
+          token: ${{ secrets.IAM_REPOSITORY_TOKEN }}
+          path: iam-service
+          persist-credentials: false
+      - name: Check out pinned Gateway source and Helm chart
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/gateway
+          ref: ${{ needs.validate.outputs.gateway_source_sha }}
+          token: ${{ secrets.GATEWAY_REPOSITORY_TOKEN }}
+          path: gateway
+          persist-credentials: false
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.17.3
+      - name: Configure scoped Kubernetes credentials
+        shell: bash
+        env:
+          KUBECONFIG_CONTENT: ${{ secrets.KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$KUBECONFIG_CONTENT" > "$RUNNER_TEMP/purpleblue-kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/purpleblue-kubeconfig" >> "$GITHUB_ENV"
+          unset KUBECONFIG_CONTENT
+      - name: Validate cluster access and eligible nodes
+        env:
+          MANIFEST_JSON: ${{ needs.validate.outputs.selection_json }}
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/kubernetes-manifest.json" <<'PY'
+          import os, sys
+          from pathlib import Path
+          Path(sys.argv[1]).write_text(os.environ["MANIFEST_JSON"], encoding="utf-8")
+          PY
+          kubectl auth can-i create deployments -n "$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["namespace"])' "$RUNNER_TEMP/kubernetes-manifest.json")"
+          kubectl get nodes -o json > "$RUNNER_TEMP/kubernetes-nodes.json"
+          python purpleblue-services/scripts/validate_kubernetes_capacity.py \
+            "$RUNNER_TEMP/kubernetes-manifest.json" "$RUNNER_TEMP/kubernetes-nodes.json"
+      - name: Deploy selected services and Gateway
+        shell: bash
+        env:
+          MANIFEST_JSON: ${{ needs.validate.outputs.selection_json }}
+          IAM_SOURCE_SHA: ${{ needs.validate.outputs.iam_source_sha }}
+          GATEWAY_SOURCE_SHA: ${{ needs.validate.outputs.gateway_source_sha }}
+          ROUTES_PATH: ${{ inputs.routes_manifest_path }}
+        run: |
+          set -euo pipefail
+          namespace="$(python -c 'import json,os; print(json.loads(os.environ["MANIFEST_JSON"])["namespace"])')"
+          while IFS= read -r item; do
+            service="$(jq -r '.id' <<< "$item")"
+            if [[ "$service" != iam ]]; then
+              echo "No Kubernetes chart deployer is registered for selected service: $service" >&2
+              exit 1
+            fi
+            values_file="$(jq -r '.values_file' <<< "$item")"
+            replicas="$(jq -r '.replicas' <<< "$item")"
+            mode="$(jq -r '.placement.mode' <<< "$item")"
+            min_domains="$(jq -r '.placement.min_domains' <<< "$item")"
+            selector="$(jq -c '.placement.node_selector' <<< "$item")"
+            args=(upgrade --install iam ./iam-service/charts/iam-service
+              --namespace "$namespace" --create-namespace
+              --values "caller/$values_file"
+              --set-string "image.tag=$IAM_SOURCE_SHA"
+              --set "replicaCount=$replicas"
+              --set "placement.mode=$mode"
+              --set "placement.minDomains=$min_domains"
+              --set "fullnameOverride=iam"
+              --set-json "placement.nodeSelector=$selector"
+              --wait --atomic --timeout 10m)
+            helm "${args[@]}"
+          done < <(jq -c '.workloads[]' <<< "$MANIFEST_JSON")
+
+          gateway="$(jq -c '.gateway' <<< "$MANIFEST_JSON")"
+          values_file="$(jq -r '.values_file' <<< "$gateway")"
+          replicas="$(jq -r '.replicas' <<< "$gateway")"
+          mode="$(jq -r '.placement.mode' <<< "$gateway")"
+          min_domains="$(jq -r '.placement.min_domains' <<< "$gateway")"
+          selector="$(jq -c '.placement.node_selector' <<< "$gateway")"
+          helm upgrade --install gateway ./gateway/charts/gateway \
+            --namespace "$namespace" --create-namespace \
+            --values "caller/$values_file" \
+            --set-file "routesConfig=caller/$ROUTES_PATH" \
+            --set-string "image.tag=$GATEWAY_SOURCE_SHA" \
+            --set "replicaCount=$replicas" \
+            --set "placement.mode=$mode" \
+            --set "placement.minDomains=$min_domains" \
+            --set "fullnameOverride=gateway" \
+            --set-json "placement.nodeSelector=$selector" \
+            --wait --atomic --timeout 10m
+      - name: Remove temporary cluster credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/purpleblue-kubeconfig" "$RUNNER_TEMP/kubernetes-manifest.json" "$RUNNER_TEMP/kubernetes-nodes.json"

@@ -1,0 +1,259 @@
+name: Purpleblue service backups
+
+on:
+  workflow_call:
+    inputs:
+      manifest_path:
+        description: Caller repository path to its purpleblue backup targets manifest
+        required: true
+        type: string
+      environment_id:
+        description: Target environment key from both manifests
+        required: true
+        type: string
+      operation:
+        description: scheduled, manual, or pre-deploy
+        required: true
+        type: string
+      selection:
+        description: all or a comma-separated set of authorized service IDs
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.resolve.outputs.targets }}
+      scope: ${{ steps.resolve.outputs.scope }}
+      github_environment: ${{ steps.resolve.outputs.github_environment }}
+    steps:
+      - name: Check out caller repository and its declared targets
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - name: Check out the central authorization policy
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: steven-mendoza-z/purpleblue-services
+          ref: ${{ github.workflow_sha }}
+          path: purpleblue-services
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned manifest parser
+        run: python -m pip install PyYAML==6.0.2
+      - name: Authorize and resolve requested service targets
+        id: resolve
+        env:
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+          ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          OPERATION: ${{ inputs.operation }}
+          SELECTION: ${{ inputs.selection }}
+          CALLER_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_PATH" =~ ^[A-Za-z0-9_./-]+\.ya?ml$ && "$MANIFEST_PATH" != *..* ]]
+          python purpleblue-services/scripts/resolve_backup_targets.py \
+            purpleblue-services/backup/authorizations.yml \
+            "caller/$MANIFEST_PATH" \
+            "$CALLER_REPOSITORY" "$ENVIRONMENT_ID" "$OPERATION" "$SELECTION" >> "$GITHUB_OUTPUT"
+      - name: Record requested backup scope
+        if: always()
+        env:
+          RESOLUTION_RESULT: ${{ steps.resolve.outcome }}
+          RESOLVED_SCOPE: ${{ steps.resolve.outputs.scope }}
+          REQUESTED_SCOPE: ${{ inputs.selection }}
+          ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          OPERATION: ${{ inputs.operation }}
+          INITIATOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          result=authorized
+          [[ "$RESOLUTION_RESULT" == success ]] || result=rejected
+          scope="${RESOLVED_SCOPE:-$(printf '%s' "${REQUESTED_SCOPE:-all}" | tr -cd 'A-Za-z0-9,_-')}"
+          {
+            echo "## Backup request"
+            echo
+            echo "- Operation: $OPERATION"
+            echo "- Environment: $ENVIRONMENT_ID"
+            echo "- Requested scope: $(printf '%s' "${REQUESTED_SCOPE:-all}" | tr -cd 'A-Za-z0-9,_-')"
+            echo "- Authorized/resolved scope: $scope"
+            echo "- Initiated by: $INITIATOR"
+            echo "- Triggered by: $TRIGGERING_ACTOR"
+            echo "- Result: **$result**"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  backup:
+    needs: resolve
+    if: needs.resolve.outputs.targets != ''
+    runs-on: ubuntu-latest
+    concurrency:
+      group: purpleblue-backup-${{ inputs.environment_id }}-${{ matrix.target.project }}
+      cancel-in-progress: false
+    environment:
+      name: ${{ needs.resolve.outputs.github_environment }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.resolve.outputs.targets) }}
+    steps:
+      - name: Run selected service backup
+        id: run
+        shell: bash
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ vars.DEPLOY_HOST }}
+          SSH_USER: ${{ vars.DEPLOY_USER }}
+          SSH_PORT: ${{ vars.DEPLOY_SSH_PORT }}
+          SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+          EXPECTED_FINGERPRINT: ${{ vars.DEPLOY_SSH_FINGERPRINT }}
+          OPERATION: ${{ inputs.operation }}
+          BACKUP_CONFIG_PATH: ${{ matrix.target.config_path }}
+          BACKUP_PROJECT: ${{ matrix.target.project }}
+          SERVICE_ID: ${{ matrix.target.service }}
+        run: |
+          set -uo pipefail
+          result=failure
+          error_code=ssh_configuration_failed
+          frequency=daily
+          case "$OPERATION" in
+            scheduled) frequency=daily ;;
+            manual) frequency=manual ;;
+            pre-deploy) frequency=pre-deploy ;;
+            *) error_code=invalid_operation ;;
+          esac
+          if [[ "$SSH_HOST" =~ ^[A-Za-z0-9.-]+$ && "$SSH_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ \
+            && "$SSH_PORT" =~ ^[0-9]{1,5}$ \
+            && ( -z "$EXPECTED_FINGERPRINT" || "$EXPECTED_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ) \
+            && -n "$SSH_PRIVATE_KEY" && -n "$SSH_KNOWN_HOSTS" \
+            && "$BACKUP_CONFIG_PATH" =~ ^/etc/[A-Za-z0-9_./-]+$ && "$BACKUP_CONFIG_PATH" != *..* \
+            && "$BACKUP_PROJECT" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+            if install -m 0700 -d "$HOME/.ssh" \
+              && printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/backup_key" \
+              && printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts" \
+              && chmod 0600 "$HOME/.ssh/backup_key" "$HOME/.ssh/known_hosts" \
+              && awk 'NF >= 3 && $1 !~ /^#/ { print $2, $3 }' "$HOME/.ssh/known_hosts" > "$RUNNER_TEMP/backup-host-key.pub"; then
+              key_count="$(wc -l < "$RUNNER_TEMP/backup-host-key.pub" | tr -d ' ')"
+              actual="$(ssh-keygen -lf "$RUNNER_TEMP/backup-host-key.pub" -E sha256 2>/dev/null | awk 'NR == 1 { print $2 }' || true)"
+              if [[ "$key_count" == 1 && "$actual" =~ ^SHA256:[A-Za-z0-9+/]{43}$ \
+                && ( -z "$EXPECTED_FINGERPRINT" || "$actual" == "$EXPECTED_FINGERPRINT" ) ]]; then
+                remote_command=$(printf 'bash -s -- %q %q %q' "$BACKUP_CONFIG_PATH" "$BACKUP_PROJECT" "$frequency")
+                error_code=backup_command_failed
+                if ssh -i "$HOME/.ssh/backup_key" -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+                  -o ConnectTimeout=10 -o ServerAliveInterval=15 "$SSH_USER@$SSH_HOST" "$remote_command" \
+                  > "$RUNNER_TEMP/backup-output.log" 2>&1 <<'REMOTE'
+          set -euo pipefail
+          config_path=$1
+          expected_project=$2
+          frequency=$3
+          [[ -r "$config_path" ]]
+          set -a
+          . "$config_path"
+          set +a
+          [[ "${BACKUP_PROJECT:-}" == "$expected_project" ]]
+          provider="${BACKUP_STORAGE_PROVIDER:-local}"
+          bucket="${BACKUP_STORAGE_BUCKET:-local}"
+          prefix="${BACKUP_STORAGE_PREFIX:-}"
+          [[ "$provider" =~ ^[A-Za-z0-9_-]{1,32}$ && "$bucket" =~ ^[A-Za-z0-9._-]{1,255}$ \
+            && "$prefix" =~ ^[A-Za-z0-9._/-]{0,512}$ && "$prefix" != *..* ]]
+          prefix="${prefix#/}"
+          prefix="${prefix%/}"
+          if [[ -n "$prefix" ]]; then
+            destination="$provider://$bucket/$prefix/$frequency"
+          else
+            destination="$provider://$bucket/$frequency"
+          fi
+          printf 'BACKUP_DESTINATION=%s\n' "$destination"
+          if [[ "${BACKUP_EXECUTION_MODE:-tcp}" == docker-compose ]]; then
+            [[ -n "${BACKUP_COMPOSE_DIRECTORY:-}" && -n "${BACKUP_COMPOSE_FILE:-}" ]]
+            cd "$BACKUP_COMPOSE_DIRECTORY"
+            compose=(docker compose --project-name "$BACKUP_PROJECT" -f "$BACKUP_COMPOSE_FILE")
+            if [[ -n "${BACKUP_COMPOSE_ENV_FILE:-}" ]]; then
+              compose+=(--env-file "$BACKUP_COMPOSE_ENV_FILE")
+              compose=(docker compose --project-name "$BACKUP_PROJECT" --env-file "$BACKUP_COMPOSE_ENV_FILE" -f "$BACKUP_COMPOSE_FILE")
+            fi
+            declare -A database_services=()
+            IFS=',' read -ra aliases <<< "${BACKUP_DATABASES:-}"
+            for alias in "${aliases[@]}"; do
+              normalized="$(printf '%s' "$alias" | tr '[:lower:]-' '[:upper:]_')"
+              service_key="BACKUP_DB_${normalized}_SERVICE"
+              service="${!service_key:-}"
+              [[ "$service" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
+              database_services["$service"]=1
+            done
+            ((${#database_services[@]} > 0))
+            "${compose[@]}" up -d "${!database_services[@]}"
+          fi
+          exec /usr/local/bin/backup-sys backup --frequency "$frequency"
+          REMOTE
+                then
+                  result=success
+                  error_code=none
+                fi
+                destination="$(sed -n 's/^BACKUP_DESTINATION=//p' "$RUNNER_TEMP/backup-output.log" | head -n 1)"
+                if [[ "$destination" =~ ^[A-Za-z0-9_-]+://[A-Za-z0-9._-]+/[A-Za-z0-9._/-]*$ && "$destination" != *..* ]]; then
+                  printf 'destination=%s\n' "$destination" >> "$GITHUB_OUTPUT"
+                fi
+              fi
+            else
+              error_code=ssh_configuration_failed
+            fi
+          else
+            error_code=ssh_host_verification_failed
+          fi
+          printf 'result=%s\nerror_code=%s\n' "$result" "$error_code" >> "$GITHUB_OUTPUT"
+          if [[ "$result" != success ]]; then
+            echo "Backup failed for service $SERVICE_ID (error: $error_code); remote output was suppressed." >&2
+            exit 1
+          fi
+
+      - name: Record backup execution
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ steps.run.outputs.result }}
+          ERROR_CODE: ${{ steps.run.outputs.error_code }}
+          DESTINATION: ${{ steps.run.outputs.destination }}
+          BACKUP_PROJECT: ${{ matrix.target.project }}
+          SERVICE_ID: ${{ matrix.target.service }}
+          ENVIRONMENT_ID: ${{ inputs.environment_id }}
+          OPERATION: ${{ inputs.operation }}
+          INITIATOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          SELECTED_SCOPE: ${{ needs.resolve.outputs.scope }}
+        run: |
+          set -euo pipefail
+          result="${RESULT:-failure}"
+          error_code="${ERROR_CODE:-execution_not_started}"
+          timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          {
+            echo "## Backup result: $SERVICE_ID"
+            echo
+            echo "- Operation: $OPERATION"
+            echo "- Service: $SERVICE_ID"
+            echo "- Environment: $ENVIRONMENT_ID"
+            echo "- Selected scope: $SELECTED_SCOPE"
+            echo "- Initiated by: $INITIATOR"
+            echo "- Triggered by: $TRIGGERING_ACTOR"
+            echo "- Timestamp (UTC): $timestamp"
+            echo "- Destination: ${DESTINATION:-configured backup storage; see service profile}"
+            echo "- Result: **$result**"
+            echo "- Error code: $error_code"
+            echo "- Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$HOME/.ssh/backup_key" "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/backup-host-key.pub" "$RUNNER_TEMP/backup-output.log"
+
+      - name: Remove temporary SSH material
+        if: always()
+        run: rm -f "$HOME/.ssh/backup_key" "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/backup-host-key.pub" "$RUNNER_TEMP/backup-output.log"
+
