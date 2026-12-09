@@ -14,8 +14,8 @@ ingress:
   enabled: true
   className: nginx
   hosts:
-    - host: iam.purpleblue.example
+    - host: iam.purpleblue.site
   tls:
     - secretName: purpleblue-production-tls
       hosts:
-        - iam.purpleblue.example
+        - iam.purpleblue.site

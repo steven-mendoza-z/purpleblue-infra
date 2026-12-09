@@ -6,14 +6,14 @@ networks:
   backend: purpleblue-backend
   control: gateway-control-net
 public_hosts:
-  - iam.purpleblue.example
+  - iam.purpleblue.site
 iam:
-  issuer: https://iam.purpleblue.example
+  issuer: https://iam.purpleblue.site
   jwks_url: http://iam:8000/.well-known/jwks.json
-  api_base_url: https://iam.purpleblue.example
+  api_base_url: https://iam.purpleblue.site
 routes:
   - id: iam-public-api
-    hosts: [iam.purpleblue.example]
+    hosts: [iam.purpleblue.site]
     path_prefix: /api/iam
     methods: [GET, POST]
     upstream:
