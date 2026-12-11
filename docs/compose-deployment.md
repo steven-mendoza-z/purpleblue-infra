@@ -1,6 +1,6 @@
 # Despliegues Compose desde manifiestos
 
-`/.github/workflows/deploy-compose.yml` es el workflow reusable para desplegar en VMs existentes. Prepara Docker con `ansible/compose-host.yml`, instala la configuración de backup que declara cada servicio, ejecuta el backup `pre-deploy` cuando existe un volumen previo y despliega los Compose seleccionados. No crea VMs ni recursos de un proveedor cloud.
+`/.github/workflows/deploy-compose.yml` es el workflow reusable para desplegar en VMs existentes. Prepara Docker por SSH con `scripts/prepare_compose_host.sh`, instala la configuración de backup que declara cada servicio, ejecuta el backup `pre-deploy` cuando existe un volumen previo y despliega los Compose seleccionados. No crea VMs ni recursos de un proveedor cloud.
 
 ## Consumir el workflow
 
@@ -30,7 +30,7 @@ Para desplegar otro ambiente de un manifiesto que declare varios deployments, pa
 
 Configura estos valores en el GitHub Environment que autoriza el deployment. El manifiesto solo menciona nombres de variables y secretos; los valores se resuelven en Actions.
 
-Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están en `ansible/group_vars/compose_hosts.yml`, separadas por codename Ubuntu (`jammy`, `noble` y `stonking`). La preparación quita primero los paquetes Docker de Ubuntu que entran en conflicto con Docker CE. Para cambiar una versión, actualiza ese archivo en una revisión de `purpleblue-infra`; no hace falta crear una variable de Environment.
+Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están en `scripts/prepare_compose_host.sh`, separadas por codename Ubuntu (`jammy`, `noble` y `stonking`). La preparación quita primero los paquetes Docker de Ubuntu que entran en conflicto con Docker CE. Para cambiar una versión, actualiza esos pins en una revisión de `purpleblue-infra`; no hace falta crear una variable de Environment.
 
 | Tipo | Nombre | Contenido |
 | --- | --- | --- |

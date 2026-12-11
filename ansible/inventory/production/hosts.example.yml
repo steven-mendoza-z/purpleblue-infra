@@ -5,10 +5,6 @@ all:
     k3s_api_server_address: 10.20.0.10
     k3s_api_server_port: 6443
   children:
-    compose_hosts:
-      hosts:
-        purpleblue-compose:
-          ansible_host: 203.0.113.10
     k3s_servers:
       hosts:
         purpleblue-control-01:

@@ -1,6 +1,6 @@
 # Purpleblue Infra
 
-Repositorio para preparar VMs existentes y orquestar despliegues Compose de las topologías Purpleblue. Incluye el bootstrap Ansible de Docker, redes privadas y públicas, validación de manifiestos y un workflow reusable para desplegar servicios versionados. No crea recursos cloud ni decide por los consumidores qué servicios instalar.
+Repositorio para preparar VMs existentes y orquestar despliegues Compose de las topologías Purpleblue. Incluye un bootstrap SSH de Docker, un bootstrap Ansible de K3s, redes privadas y públicas, validación de manifiestos y un workflow reusable para desplegar servicios versionados. No crea recursos cloud ni decide por los consumidores qué servicios instalar.
 
 `purpleblue-deploy` es el dueño del ciclo de vida de aplicaciones y aplica la arquitectura seleccionada. Su estado actual es arquitectura 1 en un servidor, con una instancia de cada servicio y sin réplicas. La configuración de workloads, releases, rutas y backups que pertenecen a ese despliegue deben vivir y ejecutarse desde `purpleblue-deploy`.
 

@@ -1,24 +1,4 @@
-# Bootstrap de infraestructura Purpleblue
-
-Este repositorio contiene dos playbooks independientes: `compose-host.yml` prepara el host Compose vigente de arquitectura 1, y `site.yml` prepara el clúster K3s para la migración futura a Kubernetes.
-
-## Host Docker Compose de arquitectura 1
-
-`compose-host.yml` instala una versión exacta de Docker Engine/Compose, habilita Docker, crea el usuario de despliegue y configura su llave pública. No instala ni actualiza IAM, Gateway ni backup-sys.
-
-1. Copia `inventory/production/hosts.example.yml` a `hosts.yml` y configura el host bajo `compose_hosts`.
-2. En `group_vars/compose_hosts.yml`, fija las cuatro versiones de paquetes exactas que existan para la distribución/codename de la VM.
-3. La llave SSH pública de despliegue está en `group_vars/compose_hosts.yml`; la llave privada correspondiente se guarda como secreto `DEPLOY_SSH_PRIVATE_KEY` en GitHub.
-4. Instala la colección requerida y ejecuta:
-
-   ```sh
-   ansible-galaxy collection install -r requirements.yml
-   ansible-playbook -i inventory/production/hosts.yml compose-host.yml --limit compose_hosts --ask-vault-pass
-   ```
-
-El usuario de despliegue tiene acceso al daemon Docker y sudo sin contraseña porque los workflows de aplicación instalan artefactos y unidades del host. Trata la llave privada y el Environment de producción como credenciales administrativas. Las versiones de paquetes deben coincidir con la distribución/codename del host; el playbook falla si no se declaran explícitamente.
-
-## Bootstrap del cluster K3s
+# Bootstrap del cluster K3s
 
 Este playbook configura hosts Ubuntu/Debian ya creados por el proveedor. Instala un control plane K3s, agrega cero o más agentes, conserva NetworkPolicy habilitado, activa cifrado de Secrets en reposo y etiqueta los nodos. K3s incluye Traefik como controlador Ingress y ServiceLB; Longhorn aporta StorageClass persistente con modos RWO/RWX.
 

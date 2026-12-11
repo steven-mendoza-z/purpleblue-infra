@@ -44,7 +44,7 @@ Los detalles siguientes de jobs, backups, restores y despliegues son documentaci
 
 **Qué es:** Purpleblue mantiene una instalación central de sus servicios y un Gateway. Varias plataformas llegan a esta instalación por las rutas y políticas configuradas en el Gateway.
 
-**Operación de aplicaciones, documentada en `purpleblue-deploy`.** Para la arquitectura 1 prepara primero la VM con [`ansible/README.md`](ansible/README.md) y `ansible/compose-host.yml`. Infra instala Docker/Compose y crea la cuenta de despliegue; deploy valida manifiestos y llama los workflows de IAM, backup-sys y Gateway. La VM, DNS y reglas del firewall del proveedor siguen siendo externas porque no se ha elegido proveedor.
+**Operación de aplicaciones, documentada en `purpleblue-deploy`.** Para la arquitectura 1, el workflow reusable prepara la VM por SSH con `scripts/prepare_compose_host.sh`; instala Docker/Compose y configura la cuenta de despliegue. Deploy valida manifiestos y llama los workflows de IAM, backup-sys y Gateway. La VM, DNS y reglas del firewall del proveedor siguen siendo externas porque no se ha elegido proveedor.
 
 ## Arquitectura 2: copia aislada para una plataforma
 
@@ -85,7 +85,7 @@ El modelo de manifiestos y la validación de rutas admiten esta topología. **El
 
 | Capacidad | Estado actual |
 | --- | --- |
-| Host Docker Compose | Playbook Ansible para una VM Ubuntu/Debian existente; instala versiones exactas declaradas de Docker/Compose y prepara la cuenta de despliegue. |
+| Host Docker Compose | Script Bash remoto por SSH para una VM Ubuntu existente; instala versiones exactas de Docker/Compose y prepara las cuentas y directorios de despliegue. |
 | Cluster Kubernetes | Playbook Ansible para preparar VMs existentes Ubuntu/Debian con un control plane K3s y nodos agente opcionales. |
 | Networking de cluster | Traefik/ServiceLB y controlador NetworkPolicy empaquetados con K3s. |
 | Storage | Longhorn con StorageClass por defecto y réplicas de datos/componentes configurables. |
