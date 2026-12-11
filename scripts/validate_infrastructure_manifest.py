@@ -42,7 +42,10 @@ def safe_runtime_path(value: object, label: str) -> str:
     return value
 
 
-def validate_source(source: object, label: str) -> dict:
+def validate_source(declaration: object, label: str) -> dict:
+    if not isinstance(declaration, dict):
+        raise ValueError(f"{label} must be a mapping")
+    source = declaration.get("source")
     if not isinstance(source, dict):
         raise ValueError(f"{label}.source must be a mapping")
     repository = source.get("repository")
@@ -65,13 +68,13 @@ def validate_source(source: object, label: str) -> dict:
         raise ValueError(f"{label}.source.compose.services must be a non-empty list of service names")
     if len(services) != len(set(services)):
         raise ValueError(f"{label}.source.compose.services must not contain duplicates")
-    version = source.get("version")
+    version = declaration.get("version")
     if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:+-]{0,127}", version):
         raise ValueError(f"{label}.version must be a non-empty version string")
-    build = source.get("build", True)
+    build = declaration.get("build", True)
     if not isinstance(build, bool):
         raise ValueError(f"{label}.build must be true or false")
-    runtime = source.get("runtime", {})
+    runtime = declaration.get("runtime", {})
     if not isinstance(runtime, dict):
         raise ValueError(f"{label}.runtime must be a mapping")
     variables = runtime.get("variables", {})
@@ -133,7 +136,7 @@ def validate_source(source: object, label: str) -> dict:
     for caller_path, destination in config_files.items():
         safe_repo_path(caller_path, f"{label}.source.config_files source")
         safe_repo_path(destination, f"{label}.source.config_files destination")
-    migrations = source.get("migrations", [])
+    migrations = declaration.get("migrations", [])
     if not isinstance(migrations, list):
         raise ValueError(f"{label}.migrations must be a list")
     for index, migration in enumerate(migrations):
@@ -141,10 +144,10 @@ def validate_source(source: object, label: str) -> dict:
                 or not isinstance(migration.get("command"), list) or not migration["command"]
                 or any(not isinstance(arg, str) for arg in migration["command"])):
             raise ValueError(f"{label}.migrations[{index}] must declare a selected Compose service and command list")
-    install_path = source.get("install_path")
+    install_path = declaration.get("install_path")
     if install_path is not None and (not isinstance(install_path, str) or not re.fullmatch(r"/srv/[A-Za-z0-9_./-]+", install_path) or ".." in Path(install_path).parts):
         raise ValueError(f"{label}.install_path must be a safe path under /srv")
-    healthcheck = source.get("healthcheck")
+    healthcheck = declaration.get("healthcheck")
     if not isinstance(healthcheck, dict) or not isinstance(healthcheck.get("service"), str):
         raise ValueError(f"{label}.healthcheck.service is required")
     if healthcheck["service"] not in services or healthcheck.get("mode", "healthy") not in {"healthy", "running"}:
@@ -162,7 +165,7 @@ def validate_source(source: object, label: str) -> dict:
         "config_files": config_files,
         "migrations": migrations,
         "healthcheck": healthcheck,
-        "backup": source.get("backup"),
+        "backup": declaration.get("backup"),
     }
 
 
