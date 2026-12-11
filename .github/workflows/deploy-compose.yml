@@ -20,7 +20,7 @@ on:
         default: false
     secrets:
       infra_read_token:
-        required: true
+        required: false
       deployment_secret_values_json:
         required: false
       source_repository_tokens_json:
@@ -57,7 +57,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          token: ${{ secrets.infra_read_token }}
+          token: ${{ secrets.infra_read_token || github.token }}
           path: infra
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -96,7 +96,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          token: ${{ secrets.infra_read_token }}
+          token: ${{ secrets.infra_read_token || github.token }}
           path: infra
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -182,7 +182,7 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
-          token: ${{ secrets.infra_read_token }}
+          token: ${{ secrets.infra_read_token || github.token }}
           path: infra
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0

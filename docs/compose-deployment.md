@@ -16,7 +16,7 @@ jobs:
       refresh: false
       rebuild: false
     secrets:
-      infra_read_token: ${{ secrets.INFRA_REPOSITORY_TOKEN }}
+      infra_read_token: ${{ secrets.INFRA_REPOSITORY_TOKEN }} # solo si purpleblue-infra es privado
       deploy_ssh_private_key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       deployment_secret_values_json: ${{ secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
       source_repository_tokens_json: ${{ secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
@@ -37,7 +37,7 @@ Configura estos valores en el GitHub Environment que autoriza el deployment. El 
 | Variable | `HOST_BOOTSTRAP_VARIABLES_JSON` | JSON con `docker_ce_version`, `docker_ce_cli_version`, `containerd_io_version` y `docker_compose_plugin_version`, fijados a versiones exactas disponibles para Debian/Ubuntu. |
 | Variable | `DEPLOYMENT_VARIABLE_VALUES_JSON` | JSON cuyos nombres son las variables citadas por los manifiestos de servicio. |
 | Secret | `DEPLOY_SSH_PRIVATE_KEY` | Clave SSH privada para la cuenta indicada por `DEPLOY_USER`. Se acepta PEM/OpenSSH o Base64 del texto de la clave. |
-| Secret | `INFRA_REPOSITORY_TOKEN` | Token con `contents: read` para consultar este repositorio cuando es privado. |
+| Secret opcional | `INFRA_REPOSITORY_TOKEN` | Token con `contents: read` para consultar este repositorio si es privado. En repositorios públicos se usa el `GITHUB_TOKEN` automáticamente. |
 | Secret | `DEPLOYMENT_SECRET_VALUES_JSON` | JSON cuyos nombres son las claves listadas en `runtime.secrets`, `runtime.secret_files` y `runtime.json_files`. |
 | Secret | `SOURCE_REPOSITORY_TOKENS_JSON` | JSON opcional `{"owner/repo":"token"}` para clonar repositorios fuente privados. |
 | Secret | `BACKUP_PROFILE_SECRETS` | Credenciales del perfil de backup en líneas `KEY=value`, según el esquema de backup-sys. |
