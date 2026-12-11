@@ -30,7 +30,7 @@ Para desplegar otro ambiente de un manifiesto que declare varios deployments, pa
 
 Configura estos valores en el GitHub Environment que autoriza el deployment. El manifiesto solo menciona nombres de variables y secretos; los valores se resuelven en Actions.
 
-Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están en `ansible/group_vars/compose_hosts.yml`, separadas por codename Ubuntu (`jammy` y `noble`). Para cambiar una versión, actualiza ese archivo en una revisión de `purpleblue-infra`; no hace falta crear una variable de Environment.
+Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están en `ansible/group_vars/compose_hosts.yml`, separadas por codename Ubuntu (`jammy`, `noble` y `stonking`). Para cambiar una versión, actualiza ese archivo en una revisión de `purpleblue-infra`; no hace falta crear una variable de Environment.
 
 | Tipo | Nombre | Contenido |
 | --- | --- | --- |
