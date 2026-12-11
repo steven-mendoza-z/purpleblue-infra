@@ -208,7 +208,8 @@ docker compose --project-name purpleblue-central --env-file .env -f docker-compo
     run([*ssh_base, destination, "mkdir -p ~/.purpleblue-deploy"])
     run([*scp_base, str(archive), f"{destination}:.purpleblue-deploy/stack.tar.gz"])
     ghcr_user, ghcr_token = env("GHCR_USER"), env("GHCR_TOKEN")
-    run(["bash", "-c", 'printf %s "$GHCR_TOKEN" | ssh "$@"', "ssh-ghcr", *ssh_base, destination, "docker login ghcr.io --username " + shlex.quote(ghcr_user) + " --password-stdin"])
+    remote_login = "docker login ghcr.io --username " + shlex.quote(ghcr_user) + " --password-stdin"
+    run([*ssh_base, destination, remote_login], data=ghcr_token.encode("utf-8"))
     remote = "cd ~/.purpleblue-deploy && trap 'rm -rf compose environments deploy.sh stack.tar.gz' EXIT && tar -xzf stack.tar.gz && bash deploy.sh"
     try:
         run([*ssh_base, destination, remote])
