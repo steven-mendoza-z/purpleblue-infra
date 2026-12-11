@@ -26,7 +26,10 @@ def read_json_env(name: str, *, required: bool = True) -> dict:
     raw = os.environ.get(name, "")
     if not raw and not required:
         return {}
-    value = json.loads(raw)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{name} must contain a valid JSON object") from error
     if not isinstance(value, dict):
         raise ValueError(f"{name} must be a JSON object")
     return value
@@ -115,8 +118,8 @@ def main() -> int:
     plan = json.loads(os.environ["PLAN_JSON"])["deployment"]
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     deployment = manifest["infrastructure"]["deployments"][plan["id"]]
-    variables = read_json_env("DEPLOYMENT_VARIABLE_VALUES_JSON")
-    secrets = read_json_env("DEPLOYMENT_SECRET_VALUES_JSON")
+    variables = read_json_env("DEPLOYMENT_VARIABLE_VALUES_JSON", required=False)
+    secrets = read_json_env("DEPLOYMENT_SECRET_VALUES_JSON", required=False)
     tokens = read_json_env("SOURCE_REPOSITORY_TOKENS_JSON", required=False)
     mask_values(secrets)
     mask_values(tokens)
@@ -159,7 +162,10 @@ def main() -> int:
                             var_name = value["public_keys_dir"]
                             raw_keys = variables.get(var_name)
                             if isinstance(raw_keys, str):
-                                raw_keys = json.loads(raw_keys)
+                                try:
+                                    raw_keys = json.loads(raw_keys)
+                                except json.JSONDecodeError as error:
+                                    raise ValueError(f"required GitHub variable {var_name} must contain a valid JSON object") from error
                             if not isinstance(raw_keys, dict) or not raw_keys:
                                 raise ValueError(f"required public-key variable {var_name} is missing or invalid")
                             for kid, encoded_key in raw_keys.items():
