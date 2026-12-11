@@ -73,6 +73,19 @@
         state: present
         install_python_debian: true
 
+    - name: Remove Ubuntu Docker packages that conflict with Docker CE
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose
+          - docker-compose-v2
+          - docker-doc
+          - docker-buildx
+          - podman-docker
+          - containerd
+          - runc
+        state: absent
+
     - name: Install exact Docker Engine and Compose package versions
       ansible.builtin.apt:
         name:
