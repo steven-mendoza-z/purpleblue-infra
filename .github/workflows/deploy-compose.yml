@@ -116,7 +116,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.validate.outputs.backup_targets) }}
-    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@b29ac2c0a05f5d1e0463fce37c9cbc5cec805780
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@de6ca23dc157688f0b14190f74259a3335ef078c
     with:
       project: ${{ matrix.target.project }}
       service_id: ${{ matrix.target.service }}
@@ -138,7 +138,7 @@ jobs:
       fail-fast: false
       matrix:
         target: ${{ fromJSON(needs.validate.outputs.backup_targets) }}
-    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@b29ac2c0a05f5d1e0463fce37c9cbc5cec805780
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@de6ca23dc157688f0b14190f74259a3335ef078c
     with:
       project: ${{ matrix.target.project }}
       service_id: ${{ matrix.target.service }}
