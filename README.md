@@ -1,6 +1,6 @@
 # Purpleblue Infra
 
-Repositorio para construir y mantener la infraestructura base que permite desplegar las topologías Purpleblue: VMs, red, Kubernetes/K3s, CNI, ingress, almacenamiento y políticas comunes del cluster. No decide qué versión de IAM, Gateway ni de la lógica de negocio se instala.
+Repositorio para preparar VMs existentes y orquestar despliegues Compose de las topologías Purpleblue. Incluye el bootstrap Ansible de Docker, redes privadas y públicas, validación de manifiestos y un workflow reusable para desplegar servicios versionados. No crea recursos cloud ni decide por los consumidores qué servicios instalar.
 
 `purpleblue-deploy` es el dueño del ciclo de vida de aplicaciones y aplica la arquitectura seleccionada. Su estado actual es arquitectura 1 en un servidor, con una instancia de cada servicio y sin réplicas. La configuración de workloads, releases, rutas y backups que pertenecen a ese despliegue deben vivir y ejecutarse desde `purpleblue-deploy`.
 
@@ -8,11 +8,11 @@ La separación deseada es:
 
 | Repo | Responsabilidad |
 | --- | --- |
-| `purpleblue-infra` | Aprovisionar hosts/cluster, redes, CNI con NetworkPolicy, ingress, CSI/storage y capacidades para ubicar workloads en uno o varios hosts. |
-| `purpleblue-deploy` | Desplegar y operar los servicios Purpleblue y sus versiones/configuración. Hoy arquitectura 1: un servidor, una instancia por servicio, sin réplicas. |
-| Repositorios de servicios | Construir/publicar las imágenes y mantener el código y los charts propios de cada servicio. |
+| `purpleblue-infra` | Preparar VMs existentes y ejecutar el workflow reusable de Compose contra manifiestos autorizados. Kubernetes/K3s queda como camino separado. |
+| `purpleblue-deploy` | Declarar y operar los servicios centrales Purpleblue; hoy arquitectura 1, una instancia por servicio y sin réplicas. |
+| Repositorios de servicios | Mantener código, Compose y revisiones desplegables de cada servicio. |
 
-El aprovisionamiento de `purpleblue-infra` debe producir la capacidad de cluster y los datos de conexión que `purpleblue-deploy` consume mediante configuración protegida; no debe copiar credenciales a Git ni desplegar las aplicaciones.
+La conexión de despliegue, el inventario operativo y los secretos viven en GitHub Environments protegidos. El workflow no guarda esos valores en Git; los transfiere al host solo para configurar y ejecutar cada servicio.
 
 Los requisitos funcionales y operativos del ecosistema están consolidados en [docs/requirements.md](docs/requirements.md); la arquitectura y los flujos actuales se describen en [docs/architecture.md](docs/architecture.md).
 
@@ -26,13 +26,13 @@ El bootstrap ejecutable del cluster está en [ansible/README.md](ansible/README.
 - **Por plataforma (infraestructura 2):** cada consumidor puede tener un ambiente aislado y seleccionar servicios Purpleblue.
 - **Gateway compartido (infraestructura 3):** una plataforma puede integrar servicios Purpleblue y su propia lógica local detrás de un Gateway común en una red privada.
 
-Estas topologías describen el objetivo funcional, no workflows operativos de `purpleblue-infra`. Este repositorio prepara la infraestructura; la selección, instalación y operación de aplicaciones pertenecen a `purpleblue-deploy` o al repo consumidor.
+El workflow reusable [deploy-compose.yml](.github/workflows/deploy-compose.yml) consume estas topologías desde un manifiesto del repositorio caller. `purpleblue-deploy` declara el caso 1; los casos 2 y 3 se habilitan para repositorios incorporados a la allowlist central. Consulta [docs/compose-deployment.md](docs/compose-deployment.md) para el contrato, la configuración de GitHub y las opciones de refresh/rebuild.
 
 El objetivo de infraestructura es soportar Kubernetes con placement independiente por workload y escalado lógico configurable. Eso no cambia el despliegue activo: `purpleblue-deploy` seguirá usando un solo servidor y sin réplicas hasta que se decida habilitar el modo multi-host. La guía [SETUP.md](SETUP.md) documenta las responsabilidades y prerequisitos.
 
 ## Configuración por plataforma
 
-Cada plataforma mantiene su configuración de servicios y rutas en su propio repositorio. Los ejemplos de esta sección ilustran ese contrato; el bootstrap Ansible no los consume ni despliega aplicaciones. `purpleblue-infra` no guarda manifiestos específicos de Agronet ni de otros consumidores.
+Cada plataforma mantiene su configuración de servicios y rutas en su propio repositorio. Los manifiestos autorizados son consumidos por el workflow reusable; `purpleblue-infra` no guarda manifiestos específicos de Agronet ni de otros consumidores.
 
 El manifiesto de servicios del caller declara una lista explícita:
 
@@ -114,20 +114,20 @@ routes:
     audience: inventory-api
 ```
 
-## Configuración central heredada (prototipo)
+## Workflows anteriores
 
-El workflow [deploy-central.yml](.github/workflows/deploy-central.yml) y los manifiestos centrales son artefactos heredados de despliegue de aplicaciones. No forman parte del bootstrap Kubernetes de `purpleblue-infra` ni se deben tomar como pipeline operativo de este repositorio. El despliegue activo de aplicaciones sigue siendo responsabilidad de `purpleblue-deploy`.
+Los workflows y manifiestos anteriores de despliegue central/Kubernetes se mantienen por compatibilidad y referencia. Los despliegues Compose nuevos usan [deploy-compose.yml](.github/workflows/deploy-compose.yml) y el manifiesto del repositorio caller.
 
-Los detalles de la configuración IAM/Gateway se conservan como referencia durante la separación. `purpleblue-infra` no instala esos servicios.
+La selección de IAM/Gateway y otros servicios se controla con `infrastructure/deployment-authorizations.yml`; sus valores y credenciales se proporcionan mediante el GitHub Environment autorizado.
 
 ## Estado de despliegue
 
-El workflow de despliegue central y la acción reusable de IAM que aparecen en este repo son prototipos/artefactos heredados; no son la operación vigente de `purpleblue-deploy`. La composición del workflow caller por plataforma también pertenece al repo consumidor. El catálogo no incluye todavía un artefacto desplegable para ERP.
+El manifiesto caller fija el repositorio, SHA y configuración por servicio. Servicios `build: true` se construyen desde el source checkout; servicios `build: false` se descargan como imágenes. Cada repositorio consumidor mantiene su workflow caller.
 
 IAM se expone a través del Gateway en la red privada del ambiente. No debe publicar `VIRTUAL_HOST` ni un puerto del host. Los endpoints de JWKS y API conservan el hostname HTTPS público de la plataforma, pero el Gateway usa el upstream privado para evitar una llamada de vuelta al proxy.
 
 ## Backups de servicios
 
-`backup/authorizations.yml`, `.github/workflows/backup.yml` y los manifiestos de objetivos se conservan como prototipo heredado de operación de backups multiobjetivo. No forman parte del bootstrap del cluster y requieren traslado/revisión junto con los workflows de aplicaciones.
+Las autorizaciones de backup anteriores se mantienen como prototipo heredado. El workflow Compose actual instala perfiles por servicio declarados en el manifiesto caller y ejecuta `pre-deploy` antes de una actualización cuando existe un volumen de datos.
 
 La configuración y los procedimientos detallados de backups deben residir en el repo que opera los servicios y bases. El cluster provee almacenamiento persistente para locks/PVC si el diseño de despliegue futuro lo requiere.

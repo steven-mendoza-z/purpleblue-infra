@@ -1,0 +1,194 @@
+name: Deploy Compose topology
+
+on:
+  workflow_call:
+    inputs:
+      manifest_path:
+        required: false
+        type: string
+        default: purpleblue-deploy.yml
+      deployment_id:
+        required: true
+        type: string
+      refresh:
+        required: false
+        type: boolean
+        default: false
+      rebuild:
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      infra_read_token:
+        required: true
+      deployment_secret_values_json:
+        required: false
+      source_repository_tokens_json:
+        required: false
+      deploy_ssh_private_key:
+        required: false
+      backup_profile_secrets:
+        required: false
+      backup_repository_token:
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: purpleblue-infra-${{ github.repository }}-${{ inputs.deployment_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      plan: ${{ steps.validate.outputs.plan_json }}
+      github_environment: ${{ steps.validate.outputs.github_environment }}
+      backup_targets: ${{ steps.validate.outputs.backup_targets }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.infra_read_token }}
+          path: infra
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned YAML parser
+        run: python -m pip install PyYAML==6.0.2
+      - name: Authorize topology and deployment
+        id: validate
+        env:
+          DEPLOYMENT_NAME: ${{ inputs.deployment_id }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MANIFEST_PATH: ${{ inputs.manifest_path }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_PATH" =~ ^[A-Za-z0-9_./-]+\.ya?ml$ && "$MANIFEST_PATH" != *..* ]]
+          manifest="caller/$MANIFEST_PATH"
+          python infra/scripts/validate_infrastructure_manifest.py \
+            "$manifest" infra/infrastructure/deployment-authorizations.yml
+
+  prepare-host:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: ${{ needs.validate.outputs.github_environment }}
+    env:
+      ANSIBLE_ROOT: infra/ansible
+      HOST_BOOTSTRAP_VARIABLES_JSON: ${{ vars.HOST_BOOTSTRAP_VARIABLES_JSON }}
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+      DEPLOY_SSH_FINGERPRINT: ${{ vars.DEPLOY_SSH_FINGERPRINT }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key || secrets.DEPLOY_SSH_PRIVATE_KEY }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.infra_read_token }}
+          path: infra
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned Ansible and YAML parser
+        run: python -m pip install ansible-core==2.21.0 PyYAML==6.0.2
+      - name: Install pinned Ansible collection
+        run: ansible-galaxy collection install -r infra/ansible/requirements.yml
+      - name: Prepare the authorized Compose host
+        run: python infra/scripts/prepare_compose_host.py
+
+  configure-backups:
+    needs: [validate, prepare-host, deploy]
+    if: needs.validate.outputs.backup_targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.validate.outputs.backup_targets) }}
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@b29ac2c0a05f5d1e0463fce37c9cbc5cec805780
+    with:
+      project: ${{ matrix.target.project }}
+      service_id: ${{ matrix.target.service }}
+      environment: ${{ fromJSON(needs.validate.outputs.plan).deployment.environment }}
+      github_environment: ${{ needs.validate.outputs.github_environment }}
+      operation: install
+      version: source
+      profile_path: ${{ matrix.target.profile }}
+      bootstrap_volume: ${{ matrix.target.bootstrap_volume }}
+    secrets:
+      ssh_private_key: ${{ secrets.deploy_ssh_private_key }}
+      profile_secrets: ${{ secrets.backup_profile_secrets }}
+      repository_token: ${{ secrets.backup_repository_token }}
+
+  pre-deploy-backup:
+    needs: [validate, prepare-host]
+    if: always() && needs.validate.result == 'success' && needs.prepare-host.result == 'success' && needs.validate.outputs.backup_targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.validate.outputs.backup_targets) }}
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@b29ac2c0a05f5d1e0463fce37c9cbc5cec805780
+    with:
+      project: ${{ matrix.target.project }}
+      service_id: ${{ matrix.target.service }}
+      environment: ${{ fromJSON(needs.validate.outputs.plan).deployment.environment }}
+      github_environment: ${{ needs.validate.outputs.github_environment }}
+      operation: pre-deploy
+      version: source
+      bootstrap_volume: ${{ matrix.target.bootstrap_volume }}
+    secrets:
+      ssh_private_key: ${{ secrets.deploy_ssh_private_key }}
+
+  deploy:
+    needs: [validate, prepare-host, pre-deploy-backup]
+    if: always() && needs.validate.result == 'success' && needs.prepare-host.result == 'success' && (needs.pre-deploy-backup.result == 'success' || needs.pre-deploy-backup.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: ${{ needs.validate.outputs.github_environment }}
+    env:
+      MANIFEST_PATH: ${{ inputs.manifest_path }}
+      PLAN_JSON: ${{ needs.validate.outputs.plan }}
+      DEPLOYMENT_SECRET_VALUES_JSON: ${{ secrets.deployment_secret_values_json || secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
+      SOURCE_REPOSITORY_TOKENS_JSON: ${{ secrets.source_repository_tokens_json || secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
+      DEPLOYMENT_VARIABLE_VALUES_JSON: ${{ vars.DEPLOYMENT_VARIABLE_VALUES_JSON }}
+      HOST_BOOTSTRAP_VARIABLES_JSON: ${{ vars.HOST_BOOTSTRAP_VARIABLES_JSON }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key || secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      BACKUP_PROFILE_SECRETS: ${{ secrets.backup_profile_secrets || secrets.BACKUP_PROFILE_SECRETS }}
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+      DEPLOY_SSH_FINGERPRINT: ${{ vars.DEPLOY_SSH_FINGERPRINT }}
+      INFRA_REFRESH: ${{ inputs.refresh }}
+      INFRA_REBUILD: ${{ inputs.rebuild }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          token: ${{ secrets.infra_read_token }}
+          path: infra
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned YAML parser
+        run: python -m pip install PyYAML==6.0.2
+      - name: Deploy authorized Compose services
+        run: python infra/scripts/deploy_compose_manifest.py caller "$MANIFEST_PATH"

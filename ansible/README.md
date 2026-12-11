@@ -8,7 +8,7 @@ Este repositorio contiene dos playbooks independientes: `compose-host.yml` prepa
 
 1. Copia `inventory/production/hosts.example.yml` a `hosts.yml` y configura el host bajo `compose_hosts`.
 2. En `group_vars/compose_hosts.yml`, fija las cuatro versiones de paquetes exactas que existan para la distribución/codename de la VM.
-3. Copia `group_vars/vault.yml.example` a `group_vars/vault.yml` y establece la llave SSH pública de despliegue en `vault_purpleblue_deploy_authorized_key`. Cifra el archivo con Ansible Vault.
+3. La llave SSH pública de despliegue está en `group_vars/compose_hosts.yml`; la llave privada correspondiente se guarda como secreto `DEPLOY_SSH_PRIVATE_KEY` en GitHub.
 4. Instala la colección requerida y ejecuta:
 
    ```sh

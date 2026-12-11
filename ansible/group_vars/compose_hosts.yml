@@ -5,6 +5,7 @@ docker_ce_cli_version: ""
 containerd_io_version: ""
 docker_compose_plugin_version: ""
 
-purpleblue_deploy_user: iam-deploy
+purpleblue_deploy_user: work_steven_mendoza
+purpleblue_backup_service_user: iam-deploy
 # Public key only; keep the private key in the protected GitHub Environment.
-purpleblue_deploy_authorized_key: "{{ vault_purpleblue_deploy_authorized_key }}"
+purpleblue_deploy_authorized_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINzMqABA3Shyr3rYWZ2eyU53elnh96GrMA3bT1kBVk+3"

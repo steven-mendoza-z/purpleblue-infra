@@ -10,6 +10,7 @@
           - ansible_distribution in ['Ubuntu', 'Debian']
           - ansible_service_mgr == 'systemd'
           - purpleblue_deploy_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - purpleblue_backup_service_user is match('^[a-z_][a-z0-9_-]{0,31}$')
           - purpleblue_deploy_authorized_key is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+')
           - docker_ce_version | length > 0
           - docker_ce_cli_version | length > 0
@@ -101,6 +102,30 @@
         group: root
         mode: "0440"
         validate: /usr/sbin/visudo -cf %s
+
+    - name: Ensure backup service account exists without SSH deployment access
+      ansible.builtin.user:
+        name: "{{ purpleblue_backup_service_user }}"
+        create_home: true
+        shell: /usr/sbin/nologin
+        groups: docker
+        append: true
+
+    - name: Remove deployment account from backup service sudoers
+      ansible.builtin.file:
+        path: "/etc/sudoers.d/90-{{ purpleblue_backup_service_user }}-deploy"
+        state: absent
+
+    - name: Remove deployment SSH key from backup service account
+      ansible.posix.authorized_key:
+        user: "{{ purpleblue_backup_service_user }}"
+        key: "{{ purpleblue_deploy_authorized_key }}"
+        state: absent
+
+    - name: Remove passwordless sudo from backup service account
+      ansible.builtin.file:
+        path: "/etc/sudoers.d/90-{{ purpleblue_backup_service_user }}-deploy"
+        state: absent
 
     - name: Create shared Purpleblue deployment roots
       ansible.builtin.file:
