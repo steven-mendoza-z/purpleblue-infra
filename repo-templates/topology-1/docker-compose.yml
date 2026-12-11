@@ -1,0 +1,21 @@
+name: iam-central
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set in GitHub Environment}
+      POSTGRES_USER: ${POSTGRES_USER:?set in GitHub Environment}
+      POSTGRES_PASSWORD_FILE: ${POSTGRES_PASSWORD_FILE:?set by deployment manifest}
+    volumes: [iam_postgres_data:/var/lib/postgresql/data]
+    networks: [private]
+  iam:
+    image: ghcr.io/OWNER/iam-service:${IAM_IMAGE_TAG:?set a version}
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PASSWORD_FILE: ${POSTGRES_PASSWORD_FILE:?set by deployment manifest}
+    depends_on: [db]
+    networks: [private]
+volumes:
+  iam_postgres_data: {name: iam-central_postgres_data}
+networks:
+  private: {internal: true}

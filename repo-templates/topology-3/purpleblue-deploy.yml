@@ -1,0 +1,80 @@
+version: 1
+
+services:
+  iam: {}
+  business_api: {}
+  gateway: {}
+
+infrastructure:
+  runtime: docker-compose
+  topology: 3
+  deployments:
+    integrated:
+      role: integrated
+      github_environment: IntegratedProduction
+      environment: integrated
+      project: integrated-stack
+      networks:
+        - {name: integrated-proxy-net, internal: false}
+        - {name: integrated-backend-net, internal: true}
+      services: [iam, business_api, gateway]
+      gateway: gateway
+      routes_file: gateway.yml
+  service_deployments:
+    iam:
+      source:
+        repository: OWNER/iam-service
+        ref: main
+        compose: {file: docker-compose.yml, project: iam-integrated, services: [iam]}
+      version: SET_IAM_VERSION
+      build: false
+      install_path: /srv/OWNER-REPOSITORY/integrated/iam/current
+      runtime:
+        variables:
+          IAM_IMAGE_TAG: {var: IAM_IMAGE_TAG}
+          POSTGRES_DB: {var: IAM_POSTGRES_DB}
+          POSTGRES_USER: {var: IAM_POSTGRES_USER}
+          POSTGRES_PASSWORD_FILE: {secret_file: postgres_password}
+        secret_files:
+          postgres_password: POSTGRES_PASSWORD
+      healthcheck: {service: iam}
+      backup:
+        profile: backup-iam.yml
+        project: iam-integrated
+        bootstrap_volume: iam_postgres_data
+    business_api:
+      source:
+        repository: OWNER/business-api
+        ref: main
+        compose: {file: docker-compose.yml, project: business-api, services: [api]}
+      version: SET_BUSINESS_API_VERSION
+      build: false
+      install_path: /srv/OWNER-REPOSITORY/integrated/business_api/current
+      runtime:
+        variables:
+          BUSINESS_API_TAG: {var: BUSINESS_API_TAG}
+          POSTGRES_DB: {var: BUSINESS_POSTGRES_DB}
+          POSTGRES_USER: {var: BUSINESS_POSTGRES_USER}
+          POSTGRES_PASSWORD_FILE: {secret_file: postgres_password}
+        secret_files:
+          postgres_password: BUSINESS_POSTGRES_PASSWORD
+        secrets: {DATABASE_URL: BUSINESS_DATABASE_URL}
+      healthcheck: {service: api}
+      backup:
+        profile: backup-business.yml
+        project: business-api
+        bootstrap_volume: business_postgres_data
+    gateway:
+      source:
+        repository: OWNER/gateway
+        ref: main
+        compose: {file: docker-compose.yml, project: integrated-gateway, services: [gateway]}
+        config_files:
+          gateway.yml: config/routes.yml
+      version: SET_GATEWAY_VERSION
+      build: false
+      runtime:
+        variables: {GATEWAY_IMAGE_TAG: {var: GATEWAY_IMAGE_TAG}}
+        json_files:
+          .runtime/gateway-runtime.json: {secret: GATEWAY_RUNTIME_CONFIG}
+      healthcheck: {service: gateway}

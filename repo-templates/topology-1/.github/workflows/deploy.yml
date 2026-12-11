@@ -1,0 +1,33 @@
+name: Deploy topology 1
+
+on:
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Reapply current configuration and restart services
+        type: boolean
+        default: false
+      rebuild:
+        description: Rebuild services even when their source revision is unchanged
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    uses: steven-mendoza-z/purpleblue-infra/.github/workflows/deploy-compose.yml@main
+    with:
+      manifest_path: purpleblue-deploy.yml
+      deployment_id: central
+      refresh: ${{ inputs.refresh || false }}
+      rebuild: ${{ inputs.rebuild || false }}
+    secrets:
+      deploy_ssh_private_key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      deployment_secret_values_json: ${{ secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
+      source_repository_tokens_json: ${{ secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
+      backup_profile_secrets: ${{ secrets.BACKUP_PROFILE_SECRETS }}
+      backup_repository_token: ${{ secrets.BACKUP_SYS_REPOSITORY_TOKEN }}

@@ -1,6 +1,6 @@
 # Requisitos del ecosistema Purpleblue
 
-Este documento reúne los requisitos funcionales y operativos del ecosistema de servicios Purpleblue. Describe las capacidades que la arquitectura debe ofrecer; no implica que todos los servicios o ambientes estén ya desplegados. El estado conocido del catálogo se mantiene en [`services/catalog.yml`](../services/catalog.yml).
+Este documento reúne los requisitos funcionales y operativos del ecosistema de servicios Purpleblue. Describe capacidades objetivo; no implica que todos los servicios o ambientes estén ya desplegados. Los repos de despliegue mantienen sus Compose y configuraciones, y cada manifiesto declara los servicios y repositorios fuente que solicita.
 
 ## 1. Topologías de despliegue
 
@@ -37,15 +37,15 @@ El ecosistema debe soportar estas tres topologías:
 
 - Guardar variables no secretas en manifiestos versionados solo cuando sean necesarias para describir la topología.
 - Obtener credenciales, claves privadas y webhooks de GitHub Environments u otro almacén protegido; nunca guardarlos en repositorios ni manifiestos.
-- Vincular cada repositorio y ambiente consumidor con una allowlist central de servicios y un GitHub Environment autorizado.
-- No permitir que un manifiesto caller amplíe permisos, cambie el proyecto de backup autorizado o redirija el job a otro Environment.
+- Proteger los GitHub Environments del consumidor con revisores y restricciones de rama cuando corresponda; el manifiesto elige cuál usar para cada deployment.
+- Validar que los servicios, proyectos de backup y nombres de Environment declarados en el manifiesto sean estructuralmente válidos antes de abrir SSH.
 - Aplicar mínimo privilegio a credenciales de despliegue, acceso a repositorios, bases de datos y almacenamiento de backups.
 - Aplicar NetworkPolicies de denegación por defecto; autorizar egress a PostgreSQL/Redis externos solo por CIDRs declarados y aprobados en la política central del repo y ambiente.
 
 ## 5. Backups y recuperación
 
 - Definir perfiles independientes por servicio y ambiente, con motor, alias de base, conexión o configuración Compose, ruta de Compose, destino y política de retención. Los secretos deben llegar desde configuración protegida.
-- Permitir ejecutar backups de un servicio específico o de una selección autorizada. `all` significa todos los servicios configurados en ese ambiente y autorizados para ese repositorio; nunca significa todas las bases de todas las plataformas.
+- Permitir ejecutar backups de un servicio específico o de una selección declarada por el consumidor. `all` significa todos los servicios configurados en ese ambiente; nunca significa todas las bases de todas las plataformas.
 - Ofrecer operaciones programadas, manuales y `pre-deploy`. El job de despliegue debe depender del éxito del backup `pre-deploy` correspondiente.
 - Registrar para cada operación manual el iniciador, quién disparó el intento, el ambiente, el ámbito solicitado y resuelto, timestamp, destino, resultado por servicio y enlace al run.
 - Permitir que un fallo individual se reporte sin ocultar ni cancelar el resultado de los demás servicios seleccionados.
@@ -64,16 +64,16 @@ El ecosistema debe soportar estas tres topologías:
 
 ## Estado actual conocido
 
-- **IAM:** aparece como disponible en el catálogo; tiene despliegue central y action reutilizable para copias por plataforma.
-- **ERP:** permanece planificado en el catálogo porque aún no hay un artefacto/workflow de despliegue consumible.
+- **IAM:** servicio disponible con despliegue central desde `purpleblue-deploy`.
+- **ERP:** todavía no está habilitado para despliegue.
 - **Despliegue activo:** `purpleblue-deploy` aplica arquitectura 1 en un solo servidor, una instancia por servicio y sin réplicas.
-- **Infraestructura Kubernetes:** el objetivo de `purpleblue-infra` es aprovisionar el cluster, nodos, CNI, ingress y storage para permitir topologías single-host o multi-host y placement/escalado por workload.
-- **Kubernetes de workloads:** los charts/workflows de despliegue y backup que aparecen en este workspace son un prototipo; pertenecen al ciclo de vida de aplicaciones de `purpleblue-deploy` y deben trasladarse/revisarse allí antes de activar un despliegue Kubernetes. No cambian el despliegue actual ni significan que la infraestructura de cluster esté aprovisionada.
+- **Infraestructura:** `purpleblue-infra` prepara VMs existentes para topologías Docker Compose. El aprovisionamiento de VMs y recursos cloud queda fuera del alcance mientras no se elija proveedor.
+- **Kubernetes:** no forma parte del workflow de despliegue activo.
 - **Topología 3:** el modelo de manifiestos y validación de rutas admite servicios locales detrás del Gateway. El ciclo de vida y despliegue de esos servicios pertenece al repositorio de cada plataforma.
 
 ## Criterios de aceptación del ecosistema
 
-1. Un consumidor puede desplegar solo IAM, solo otro servicio disponible, una selección explícita o todos los servicios autorizados de su ambiente.
+1. Un consumidor puede desplegar solo IAM, solo otro servicio disponible, una selección explícita o todos los servicios declarados en su ambiente.
 2. Cambiar o desplegar una plataforma no modifica recursos, datos o secretos de otra plataforma ni del ambiente central.
 3. Una ruta del Gateway solo puede alcanzar un servicio declarado y validado, ya sea Purpleblue seleccionado o local de la plataforma.
 4. Un despliegue con `pre-deploy` no empieza si el backup de su servicio falla.

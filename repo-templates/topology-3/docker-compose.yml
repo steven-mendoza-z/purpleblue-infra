@@ -1,0 +1,21 @@
+name: integrated-business-api
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set in GitHub Environment}
+      POSTGRES_USER: ${POSTGRES_USER:?set in GitHub Environment}
+      POSTGRES_PASSWORD_FILE: ${POSTGRES_PASSWORD_FILE:?set by deployment manifest}
+    volumes: [business_postgres_data:/var/lib/postgresql/data]
+    networks: [private]
+  api:
+    image: ghcr.io/OWNER/business-api:${BUSINESS_API_TAG:?set a version}
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PASSWORD_FILE: ${POSTGRES_PASSWORD_FILE:?set by deployment manifest}
+    depends_on: [db]
+    networks: [private]
+volumes:
+  business_postgres_data: {name: integrated-business-api_postgres_data}
+networks:
+  private: {internal: true}

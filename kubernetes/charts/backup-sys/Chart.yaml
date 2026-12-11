@@ -1,5 +1,0 @@
-apiVersion: v2
-name: backup-sys
-description: Per-service PostgreSQL backups for Kubernetes workloads
-type: application
-version: 0.1.0

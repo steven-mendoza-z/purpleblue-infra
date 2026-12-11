@@ -1,0 +1,154 @@
+name: Deploy Purpleblue central stack
+
+on:
+  workflow_call:
+    secrets:
+      deploy_ssh_private_key:
+        required: true
+      postgres_password:
+        required: true
+      django_secret_key:
+        required: true
+      iam_jwt_private_key:
+        required: true
+      iam_oauth_encryption_key:
+        required: true
+      email_host_password:
+        required: true
+      iam_google_client_secret:
+        required: true
+      iam_gateway_event_secret:
+        required: true
+      backup_profile_secrets:
+        required: false
+      backup_sys_repository_token:
+        required: false
+      backup_alert_webhook_url:
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: purpleblue-central-production
+  cancel-in-progress: false
+
+jobs:
+  authorize-caller:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict the central deployment caller
+        env:
+          CALLER_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$CALLER_REPOSITORY" == "steven-mendoza-z/purpleblue-deploy" ]] || {
+            echo "::error::This workflow only accepts calls from steven-mendoza-z/purpleblue-deploy"
+            exit 1
+          }
+
+  prepare-host:
+    needs: authorize-caller
+    runs-on: ubuntu-latest
+    environment: PurpleblueProduction
+    steps:
+      - name: Check out infrastructure scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - name: Prepare the Docker Compose host
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_FINGERPRINT: ${{ vars.DEPLOY_SSH_FINGERPRINT }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key }}
+        run: bash infra/scripts/prepare_compose_host.sh
+
+  pre-deploy-backup:
+    needs: [authorize-caller, prepare-host]
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@98b85314ba70816bfd0e380416070258cbaeaa47
+    with:
+      project: iam-service
+      service_id: iam-service
+      environment: production
+      github_environment: PurpleblueProduction
+      operation: pre-deploy
+      version: source
+      bootstrap_volume: iam-service_postgres_data
+    secrets:
+      ssh_private_key: ${{ secrets.deploy_ssh_private_key }}
+
+  deploy:
+    needs: [authorize-caller, prepare-host, pre-deploy-backup]
+    runs-on: ubuntu-latest
+    environment: PurpleblueProduction
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: infra
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Deploy the caller's Compose stack
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_FINGERPRINT: ${{ vars.DEPLOY_SSH_FINGERPRINT }}
+          DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          IAM_IMAGE_TAG: ${{ vars.IAM_IMAGE_TAG || 'latest' }}
+          GATEWAY_IMAGE_TAG: ${{ vars.GATEWAY_IMAGE_TAG || 'latest' }}
+          IAM_DJANGO_ALLOWED_HOSTS: ${{ vars.IAM_DJANGO_ALLOWED_HOSTS }}
+          IAM_DEFAULT_FROM_EMAIL: ${{ vars.IAM_DEFAULT_FROM_EMAIL }}
+          IAM_GOOGLE_CLIENT_ID: ${{ vars.IAM_GOOGLE_CLIENT_ID }}
+          IAM_GOOGLE_CALLBACK_URL: ${{ vars.IAM_GOOGLE_CALLBACK_URL }}
+          IAM_JWT_ISSUER: ${{ vars.IAM_JWT_ISSUER }}
+          IAM_JWT_ACTIVE_KID: ${{ vars.IAM_JWT_ACTIVE_KID }}
+          IAM_DJANGO_CSRF_TRUSTED_ORIGINS: ${{ vars.IAM_DJANGO_CSRF_TRUSTED_ORIGINS }}
+          IAM_JWT_PUBLIC_KEYS_JSON: ${{ vars.IAM_JWT_PUBLIC_KEYS_JSON }}
+          GATEWAY_LETSENCRYPT_EMAIL: ${{ vars.GATEWAY_LETSENCRYPT_EMAIL }}
+          GATEWAY_HOSTS: ${{ vars.GATEWAY_HOSTS }}
+          POSTGRES_PASSWORD: ${{ secrets.postgres_password }}
+          DJANGO_SECRET_KEY: ${{ secrets.django_secret_key }}
+          IAM_JWT_PRIVATE_KEY: ${{ secrets.iam_jwt_private_key }}
+          IAM_OAUTH_ENCRYPTION_KEY: ${{ secrets.iam_oauth_encryption_key }}
+          EMAIL_HOST_PASSWORD: ${{ secrets.email_host_password }}
+          IAM_GOOGLE_CLIENT_SECRET: ${{ secrets.iam_google_client_secret }}
+          IAM_GATEWAY_EVENT_SECRET: ${{ secrets.iam_gateway_event_secret }}
+        run: python infra/scripts/deploy_compose_stack.py caller
+
+  configure-backup:
+    needs: [authorize-caller, deploy]
+    uses: steven-mendoza-z/backup-sys/.github/workflows/deploy.yml@98b85314ba70816bfd0e380416070258cbaeaa47
+    with:
+      project: iam-service
+      service_id: iam-service
+      environment: production
+      github_environment: PurpleblueProduction
+      operation: install
+      version: source
+      profile_path: backup.yml
+      bootstrap_volume: iam-service_postgres_data
+    secrets:
+      ssh_private_key: ${{ secrets.deploy_ssh_private_key }}
+      profile_secrets: ${{ secrets.backup_profile_secrets }}
+      repository_token: ${{ secrets.backup_sys_repository_token }}
+      alert_webhook_url: ${{ secrets.backup_alert_webhook_url }}

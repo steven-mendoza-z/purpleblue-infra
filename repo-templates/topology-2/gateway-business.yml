@@ -1,0 +1,19 @@
+version: 1
+project_id: business-stack
+environment: business
+networks:
+  proxy: business-proxy-net
+  backend: business-backend-net
+  control: gateway-control-net
+public_hosts: [api.example.com]
+iam:
+  issuer: https://iam.example.com
+  jwks_url: http://iam:8000/.well-known/jwks.json
+  api_base_url: https://iam.example.com
+routes:
+  - id: business-api
+    hosts: [api.example.com]
+    path_prefix: /api
+    methods: [GET, POST, PUT, PATCH, DELETE]
+    upstream: {service: business-api, port: 8000, path_prefix: /, network: business-backend-net}
+    auth: iam

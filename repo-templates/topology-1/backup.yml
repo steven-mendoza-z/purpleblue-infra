@@ -1,0 +1,25 @@
+version: 1
+service_id: iam-central
+database:
+  engine: postgresql
+  mode: docker-compose
+  compose:
+    directory: /srv/OWNER-REPOSITORY/central/iam/current
+    file: docker-compose.yml
+    env_file: /srv/OWNER-REPOSITORY/central/iam/current/.env
+  databases:
+    - alias: iam
+      name: iam
+      user: iam
+      service: db
+      password_env: POSTGRES_PASSWORD
+storage:
+  provider: s3
+  bucket: YOUR_BACKUP_BUCKET
+  prefix: central/iam
+  region: auto
+  endpoint_url: https://YOUR_S3_ENDPOINT
+policy:
+  frequency: daily
+  interval_seconds: 86400
+  local_retention_count: 3

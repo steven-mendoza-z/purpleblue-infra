@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import base64
+import hashlib
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -118,9 +119,32 @@ def main() -> int:
     plan = json.loads(os.environ["PLAN_JSON"])["deployment"]
     manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     deployment = manifest["infrastructure"]["deployments"][plan["id"]]
-    variables = read_json_env("DEPLOYMENT_VARIABLE_VALUES_JSON", required=False)
+    variables = read_json_env("GITHUB_VARIABLES_JSON")
     secrets = read_json_env("DEPLOYMENT_SECRET_VALUES_JSON", required=False)
+    direct_secrets = {
+        "POSTGRES_PASSWORD": "DIRECT_POSTGRES_PASSWORD",
+        "DJANGO_SECRET_KEY": "DIRECT_DJANGO_SECRET_KEY",
+        "IAM_JWT_PRIVATE_KEY": "DIRECT_IAM_JWT_PRIVATE_KEY",
+        "IAM_OAUTH_ENCRYPTION_KEY": "DIRECT_IAM_OAUTH_ENCRYPTION_KEY",
+        "EMAIL_HOST_PASSWORD": "DIRECT_EMAIL_HOST_PASSWORD",
+        "IAM_GOOGLE_CLIENT_SECRET": "DIRECT_IAM_GOOGLE_CLIENT_SECRET",
+        "IAM_GATEWAY_EVENT_SECRET": "DIRECT_IAM_GATEWAY_EVENT_SECRET",
+    }
+    secrets.update({name: os.environ[env_name] for name, env_name in direct_secrets.items() if os.environ.get(env_name)})
+    has_managed_redis = any(service.get("runtime", {}).get("managed_redis") for service in plan["services"].values())
+    if not secrets.get("GATEWAY_RUNTIME_JSON") and has_managed_redis and secrets.get("IAM_GATEWAY_EVENT_SECRET"):
+        secrets["GATEWAY_RUNTIME_JSON"] = json.dumps({
+            "iam_event_secret": secrets["IAM_GATEWAY_EVENT_SECRET"],
+            "redis_durable_replicas": 0,
+            "redis_durability_timeout_ms": 5000,
+        })
     tokens = read_json_env("SOURCE_REPOSITORY_TOKENS_JSON", required=False)
+    direct_tokens = {
+        "steven-mendoza-z/iam-service": "DIRECT_IAM_REPOSITORY_TOKEN",
+        "steven-mendoza-z/gateway": "DIRECT_GATEWAY_REPOSITORY_TOKEN",
+        "steven-mendoza-z/nginx-server": "DIRECT_NGINX_REPOSITORY_TOKEN",
+    }
+    tokens.update({repo: os.environ[env_name] for repo, env_name in direct_tokens.items() if os.environ.get(env_name)})
     mask_values(secrets)
     mask_values(tokens)
     mask_values(os.environ.get("DEPLOY_SSH_PRIVATE_KEY", ""))
@@ -149,6 +173,7 @@ def main() -> int:
             project = compose["project"]
             remote_dir = spec.get("install_path") or f"/srv/purpleblue-infra/{repo_slug}/{plan['environment']}/{service_id}/current"
             secret_root = f"/etc/purpleblue-infra/{repo_slug}/{plan['environment']}/{service_id}"
+            managed_redis = spec["runtime"].get("managed_redis")
             for key_name, value in spec["runtime"]["variables"].items():
                 if isinstance(value, dict):
                     if "var" in value:
@@ -158,6 +183,8 @@ def main() -> int:
                     else:
                         if "secret_file" in value:
                             value = f"{secret_root}/secrets/{PurePosixPath(value['secret_file']).name}"
+                        elif "generated_secret_file" in value:
+                            value = f"{secret_root}/persistent/{PurePosixPath(value['generated_secret_file']).name}"
                         else:
                             var_name = value["public_keys_dir"]
                             raw_keys = variables.get(var_name)
@@ -204,7 +231,16 @@ def main() -> int:
             state_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", service_id) + ".json"
             state = json.loads(run(ssh + [f"cat {shlex.quote(state_dir + '/' + state_name)} 2>/dev/null || true"]).decode() or "{}")
             same_revision = state.get("revision") == revision and state.get("version") == spec["version"]
-            if same_revision and not refresh and not rebuild:
+            config_identity = {
+                "compose": compose,
+                "config_files": spec["config_files"],
+                "runtime": spec["runtime"],
+                "migrations": spec["migrations"],
+                "healthcheck": spec["healthcheck"],
+            }
+            config_hash = hashlib.sha256(json.dumps(config_identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            same_config = state.get("config_hash") == config_hash if "config_hash" in state else not managed_redis
+            if same_revision and same_config and not refresh and not rebuild:
                 print(f"{service_id}: skipped (version and source unchanged)")
                 checkout_tmp.cleanup()
                 continue
@@ -253,9 +289,24 @@ def main() -> int:
             services = compose["services"]
             commands = spec["migrations"]
             script = r'''set -Eeuo pipefail
-dir=$1; archive=$2; project=$3; compose_file=$4; services=$5; state_dir=$6; state_file=$7; revision=$8; version=$9; mode=${10}; health=${11}; health_service=${12}; run_id=${13}; migration_json=${14}; build=${15}; networks=${16}; secret_root=${17}; runtime_json_paths=${18}
+dir=$1; archive=$2; project=$3; compose_file=$4; services=$5; state_dir=$6; state_file=$7; revision=$8; version=$9; mode=${10}; health=${11}; health_service=${12}; run_id=${13}; migration_json=${14}; build=${15}; networks=${16}; secret_root=${17}; runtime_json_paths=${18}; managed_redis=${19}; config_hash=${20}
 sudo install -d -o "$(id -un)" -g docker "$(dirname "$dir")" "$state_dir" "$secret_root"
 chmod 700 "$state_dir"
+if [[ "$managed_redis" != '{}' ]]; then
+  sudo install -d -o "$(id -un)" -g docker -m 700 "$secret_root/persistent"
+  password_file=$(python3 - "$managed_redis" "$secret_root" <<'PY'
+import json, pathlib, sys
+config = json.loads(sys.argv[1])
+print(pathlib.Path(sys.argv[2], "persistent", config["password_file"]))
+PY
+)
+  if [[ ! -s "$password_file" ]]; then
+    temporary="$password_file.tmp.$$"
+    (umask 077; python3 -c 'import secrets; print(secrets.token_hex(32))' > "$temporary")
+    sudo mv "$temporary" "$password_file"
+  fi
+  sudo chmod 0444 "$password_file"
+fi
 stage=$(mktemp -d "$(dirname "$dir")/.stage.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 chmod 600 "$archive"
@@ -289,6 +340,18 @@ for relative in json.loads(sys.argv[3]):
     link.symlink_to(target)
 PY
 fi
+if [[ "$managed_redis" != '{}' ]]; then
+  python3 - "$secret_root" "$managed_redis" <<'PY'
+import json, pathlib, sys
+root, config = pathlib.Path(sys.argv[1]), json.loads(sys.argv[2])
+password = (root / "persistent" / config["password_file"]).read_text(encoding="utf-8").strip()
+runtime = root / "json" / config["runtime_json_file"]
+document = json.loads(runtime.read_text(encoding="utf-8"))
+document["redis_url"] = f"redis://default:{password}@{config['service']}:6379/0"
+runtime.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
+runtime.chmod(0o600)
+PY
+fi
 sudo chown -R "$(id -un):docker" "$secret_root"
 sudo chmod 700 "$secret_root" "$secret_root/secrets" "$secret_root/jwt-public" "$secret_root/json" 2>/dev/null || true
 if [[ "$mode" == build || "$mode" == rebuild ]]; then
@@ -317,7 +380,7 @@ while (( SECONDS < deadline )); do
   if [[ "$health" == healthy && "$status" != healthy* ]]; then ready=0; fi
   if [[ "$health" == running && "$status" != *running* && "$status" != healthy* ]]; then ready=0; fi
   if (( ready )); then
-    printf '{"revision":"%s","version":"%s","run_id":"%s"}\n' "$revision" "$version" "$run_id" > "$state_dir/$state_file.tmp"
+    printf '{"revision":"%s","version":"%s","config_hash":"%s","run_id":"%s"}\n' "$revision" "$version" "$config_hash" "$run_id" > "$state_dir/$state_file.tmp"
     chmod 600 "$state_dir/$state_file.tmp"
     mv "$state_dir/$state_file.tmp" "$state_dir/$state_file"
     exit 0
@@ -340,6 +403,8 @@ exit 1
                 json.dumps(deployment.get("networks", []), separators=(",", ":")),
                 secret_root,
                 json.dumps(list(runtime_json_files), separators=(",", ":")),
+                json.dumps(managed_redis or {}, separators=(",", ":")),
+                config_hash,
             ])
             run(ssh + ["bash -s -- " + " ".join(shlex.quote(value) for value in args)], data=script.encode())
             print(f"{service_id}: deployed revision {revision}")

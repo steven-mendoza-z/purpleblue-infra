@@ -1,0 +1,19 @@
+version: 1
+project_id: integrated-stack
+environment: integrated
+networks:
+  proxy: integrated-proxy-net
+  backend: integrated-backend-net
+  control: gateway-control-net
+public_hosts: [api.example.com]
+iam:
+  issuer: https://api.example.com
+  jwks_url: http://iam:8000/.well-known/jwks.json
+  api_base_url: https://api.example.com
+routes:
+  - id: business-api
+    hosts: [api.example.com]
+    path_prefix: /api
+    methods: [GET, POST, PUT, PATCH, DELETE]
+    upstream: {service: business-api, port: 8000, path_prefix: /, network: integrated-backend-net}
+    auth: iam

@@ -1,9 +1,0 @@
-server: "https://{{ k3s_api_server_address }}:{{ k3s_api_server_port }}"
-token: "{{ k3s_cluster_token }}"
-node-name: "{{ inventory_hostname }}"
-node-ip: "{{ k3s_node_ip }}"
-node-label:
-{% for label in purpleblue_node_labels %}
-  - "{{ label }}"
-{% endfor %}
-

@@ -31,6 +31,28 @@ on:
         required: false
       backup_repository_token:
         required: false
+      postgres_password:
+        required: false
+      django_secret_key:
+        required: false
+      iam_jwt_private_key:
+        required: false
+      iam_oauth_encryption_key:
+        required: false
+      email_host_password:
+        required: false
+      iam_google_client_secret:
+        required: false
+      iam_gateway_event_secret:
+        required: false
+      iam_repository_token:
+        required: false
+      gateway_repository_token:
+        required: false
+      nginx_repository_token:
+        required: false
+      backup_alert_webhook_url:
+        required: false
 
 permissions:
   contents: read
@@ -75,8 +97,7 @@ jobs:
           set -euo pipefail
           [[ "$MANIFEST_PATH" =~ ^[A-Za-z0-9_./-]+\.ya?ml$ && "$MANIFEST_PATH" != *..* ]]
           manifest="caller/$MANIFEST_PATH"
-          python infra/scripts/validate_infrastructure_manifest.py \
-            "$manifest" infra/infrastructure/deployment-authorizations.yml
+          python infra/scripts/validate_infrastructure_manifest.py "$manifest"
 
   prepare-host:
     needs: validate
@@ -121,6 +142,7 @@ jobs:
       ssh_private_key: ${{ secrets.deploy_ssh_private_key }}
       profile_secrets: ${{ secrets.backup_profile_secrets }}
       repository_token: ${{ secrets.backup_repository_token }}
+      alert_webhook_url: ${{ secrets.backup_alert_webhook_url }}
 
   pre-deploy-backup:
     needs: [validate, prepare-host]
@@ -151,7 +173,17 @@ jobs:
       PLAN_JSON: ${{ needs.validate.outputs.plan }}
       DEPLOYMENT_SECRET_VALUES_JSON: ${{ secrets.deployment_secret_values_json || secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
       SOURCE_REPOSITORY_TOKENS_JSON: ${{ secrets.source_repository_tokens_json || secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
-      DEPLOYMENT_VARIABLE_VALUES_JSON: ${{ vars.DEPLOYMENT_VARIABLE_VALUES_JSON }}
+      GITHUB_VARIABLES_JSON: ${{ toJSON(vars) }}
+      DIRECT_IAM_REPOSITORY_TOKEN: ${{ secrets.iam_repository_token }}
+      DIRECT_GATEWAY_REPOSITORY_TOKEN: ${{ secrets.gateway_repository_token }}
+      DIRECT_NGINX_REPOSITORY_TOKEN: ${{ secrets.nginx_repository_token }}
+      DIRECT_POSTGRES_PASSWORD: ${{ secrets.postgres_password }}
+      DIRECT_DJANGO_SECRET_KEY: ${{ secrets.django_secret_key }}
+      DIRECT_IAM_JWT_PRIVATE_KEY: ${{ secrets.iam_jwt_private_key }}
+      DIRECT_IAM_OAUTH_ENCRYPTION_KEY: ${{ secrets.iam_oauth_encryption_key }}
+      DIRECT_EMAIL_HOST_PASSWORD: ${{ secrets.email_host_password }}
+      DIRECT_IAM_GOOGLE_CLIENT_SECRET: ${{ secrets.iam_google_client_secret }}
+      DIRECT_IAM_GATEWAY_EVENT_SECRET: ${{ secrets.iam_gateway_event_secret }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key || secrets.DEPLOY_SSH_PRIVATE_KEY }}
       BACKUP_PROFILE_SECRETS: ${{ secrets.backup_profile_secrets || secrets.BACKUP_PROFILE_SECRETS }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}

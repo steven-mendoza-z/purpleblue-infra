@@ -1,0 +1,19 @@
+version: 1
+project_id: pb-isolated
+environment: purpleblue
+networks:
+  proxy: isolated-proxy-net
+  backend: isolated-backend-net
+  control: gateway-control-net
+public_hosts: [iam.example.com]
+iam:
+  issuer: https://iam.example.com
+  jwks_url: http://iam:8000/.well-known/jwks.json
+  api_base_url: https://iam.example.com
+routes:
+  - id: iam-api
+    hosts: [iam.example.com]
+    path_prefix: /api/iam
+    methods: [GET, POST]
+    upstream: {service: iam, port: 8000, path_prefix: /api/v1, network: isolated-backend-net}
+    auth: iam

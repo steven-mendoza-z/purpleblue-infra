@@ -1,0 +1,25 @@
+version: 1
+service_id: business-api
+database:
+  engine: postgresql
+  mode: docker-compose
+  compose:
+    directory: /srv/OWNER-REPOSITORY/business/business_api/current
+    file: docker-compose.yml
+    env_file: /srv/OWNER-REPOSITORY/business/business_api/current/.env
+  databases:
+    - alias: business
+      name: YOUR_DATABASE
+      user: YOUR_DATABASE_USER
+      service: db
+      password_env: POSTGRES_PASSWORD
+storage:
+  provider: s3
+  bucket: YOUR_BACKUP_BUCKET
+  prefix: business/business-api
+  region: auto
+  endpoint_url: https://YOUR_S3_ENDPOINT
+policy:
+  frequency: daily
+  interval_seconds: 86400
+  local_retention_count: 3

@@ -1,6 +1,0 @@
----
-# Copy to vault.yml, replace with a high-entropy secret, then encrypt:
-# ansible-vault encrypt ansible/group_vars/vault.yml
-vault_k3s_cluster_token: REPLACE_WITH_A_RANDOM_SECRET_AT_LEAST_32_CHARACTERS
-vault_purpleblue_deploy_authorized_key: "ssh-ed25519 REPLACE_WITH_DEPLOY_PUBLIC_KEY"
-

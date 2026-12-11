@@ -2,6 +2,10 @@
 
 `/.github/workflows/deploy-compose.yml` es el workflow reusable para desplegar en VMs existentes. Prepara Docker por SSH con `scripts/prepare_compose_host.sh`, instala la configuración de backup que declara cada servicio, ejecuta el backup `pre-deploy` cuando existe un volumen previo y despliega los Compose seleccionados. No crea VMs ni recursos de un proveedor cloud.
 
+## Purpleblue central
+
+`purpleblue-deploy` conserva un workflow llamador que usa [`deploy-purpleblue-central.yml`](../.github/workflows/deploy-purpleblue-central.yml). Ese reusable obtiene `compose.yml`, `gateway.yml` y `backup.yml` del repositorio llamador y ejecuta aquí los scripts de preparación y despliegue. Solo acepta llamadas de `steven-mendoza-z/purpleblue-deploy`. Las variables se leen del Environment `PurpleblueProduction`; el workflow llamador reenvía los secretos de repositorio requeridos.
+
 ## Consumir el workflow
 
 El repositorio consumidor conserva un YAML en su raíz y llama el reusable workflow con:
@@ -18,11 +22,20 @@ jobs:
     secrets:
       infra_read_token: ${{ secrets.INFRA_REPOSITORY_TOKEN }} # solo si purpleblue-infra es privado
       deploy_ssh_private_key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-      deployment_secret_values_json: ${{ secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
-      source_repository_tokens_json: ${{ secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
+      postgres_password: ${{ secrets.POSTGRES_PASSWORD }}
+      django_secret_key: ${{ secrets.DJANGO_SECRET_KEY }}
+      iam_jwt_private_key: ${{ secrets.IAM_JWT_PRIVATE_KEY }}
+      iam_oauth_encryption_key: ${{ secrets.IAM_OAUTH_ENCRYPTION_KEY }}
+      email_host_password: ${{ secrets.EMAIL_HOST_PASSWORD }}
+      iam_google_client_secret: ${{ secrets.IAM_GOOGLE_CLIENT_SECRET }}
+      iam_gateway_event_secret: ${{ secrets.IAM_GATEWAY_EVENT_SECRET }}
+      iam_repository_token: ${{ secrets.IAM_REPOSITORY_TOKEN }}
+      gateway_repository_token: ${{ secrets.GATEWAY_REPOSITORY_TOKEN }}
+      nginx_repository_token: ${{ secrets.NGINX_REPOSITORY_TOKEN }}
+      backup_alert_webhook_url: ${{ secrets.BACKUP_ALERT_WEBHOOK_URL }}
 ```
 
-El repositorio necesita acceso de Actions al workflow reusable si es privado. El workflow de este repositorio vuelve a consultar su propio contenido en la misma revisión que GitHub ejecutó. `infrastructure/deployment-authorizations.yml` es la allowlist central: cada consumidor autorizado declara topologías, IDs de servicio con sus repositorios fuente, deployment IDs, GitHub Environment exacto y perfil de host. El manifiesto no puede cambiar esa autorización.
+El repositorio necesita acceso de Actions al workflow reusable si es privado. El workflow vuelve a consultar el manifiesto del repositorio llamador en la misma revisión que GitHub ejecutó. La validación comprueba el esquema, los servicios, las rutas, las fuentes, los deployments y la topología declarados en ese manifiesto; no hay una allowlist central de repositorios o servicios. Controla quién puede ejecutar Actions y protege los GitHub Environments del consumidor, porque el manifiesto elige qué Environment usa cada deployment.
 
 Para desplegar otro ambiente de un manifiesto que declare varios deployments, pasa su `deployment_id`. En topología 2, cada ejecución procesa uno de los dos deployments aislados. Topología 3 procesa el deployment integrado. Los dos ambientes de topología 2 deben tener IDs de deployment y GitHub Environments separados.
 
@@ -36,15 +49,16 @@ Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están 
 | --- | --- | --- |
 | Variable | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_PORT` | VM existente y cuenta de despliegue con sudo sin contraseña. |
 | Variable | `DEPLOY_SSH_KNOWN_HOSTS`, `DEPLOY_SSH_FINGERPRINT` | Clave de host fijada y su fingerprint SHA256. |
-| Variable | `DEPLOYMENT_VARIABLE_VALUES_JSON` | JSON cuyos nombres son las variables citadas por los manifiestos de servicio. |
+| Variables de runtime | Variables individuales de GitHub | Cada referencia `runtime.variables.*.var` del manifiesto se resuelve directamente contra las variables del repositorio/Environment. No se necesita un JSON contenedor. |
 | Secret | `DEPLOY_SSH_PRIVATE_KEY` | Clave SSH privada para la cuenta indicada por `DEPLOY_USER`. Se acepta PEM/OpenSSH o Base64 del texto de la clave. |
 | Secret opcional | `INFRA_REPOSITORY_TOKEN` | Token con `contents: read` para consultar este repositorio si es privado. En repositorios públicos se usa el `GITHUB_TOKEN` automáticamente. |
-| Secret | `DEPLOYMENT_SECRET_VALUES_JSON` | JSON cuyos nombres son las claves listadas en `runtime.secrets`, `runtime.secret_files` y `runtime.json_files`. |
-| Secret | `SOURCE_REPOSITORY_TOKENS_JSON` | JSON opcional `{"owner/repo":"token"}` para clonar repositorios fuente privados. |
+| Secretos runtime | Secretos individuales de GitHub | Las claves listadas en `runtime.secrets` y `runtime.secret_files` se pasan por nombre. Cuando el manifiesto declara `runtime.managed_redis`, Compose levanta Redis con AOF en un volumen persistente y el servidor genera una contraseña local una sola vez; el workflow incorpora esa URL al JSON runtime sin enviarla a GitHub Actions. |
+| Secretos opcionales | `IAM_REPOSITORY_TOKEN`, `GATEWAY_REPOSITORY_TOKEN`, `NGINX_REPOSITORY_TOKEN` | Tokens de solo lectura para clonar los repositorios fuente respectivos si son privados. |
 | Secret | `BACKUP_PROFILE_SECRETS` | Credenciales del perfil de backup en líneas `KEY=value`, según el esquema de backup-sys. |
 | Secret | `BACKUP_SYS_REPOSITORY_TOKEN` | Token con `contents: read` si el workflow reusable de backup-sys es privado. |
+| Secret opcional | `BACKUP_ALERT_WEBHOOK_URL` | Webhook HTTPS para avisos de fallo de los timers de backup-sys. |
 
-El JSON de variables permite reutilizar el contrato sin codificar valores por consumidor. Por ejemplo, una clave como `IAM_JWT_ISSUER` en `runtime.variables` se obtiene de `DEPLOYMENT_VARIABLE_VALUES_JSON.IAM_JWT_ISSUER`; `runtime.secret_files` y `runtime.secrets` se resuelven por nombre desde el JSON secreto. No agregues valores secretos al manifiesto ni a los resúmenes de Actions.
+Por ejemplo, `runtime.variables.IAM_JWT_ISSUER` con `{var: IAM_JWT_ISSUER}` se obtiene directamente de la variable GitHub `IAM_JWT_ISSUER`. `runtime.secret_files` y `runtime.secrets` se resuelven por nombre desde los secretos GitHub reenviados al workflow. No agregues valores secretos al manifiesto ni a los resúmenes de Actions.
 
 ## Versiones y actualización runtime
 
@@ -58,4 +72,4 @@ Los archivos `.env` y runtime se transfieren desde el runner con permisos restri
 - `2`: dos deployments aislados declarados en un solo manifiesto: una copia Purpleblue y un ambiente de negocio independiente con su Gateway y perfiles de backup.
 - `3`: un deployment integrado donde servicios Purpleblue y servicios del consumidor comparten proyecto/red/Gateway.
 
-Cada consumidor nuevo necesita autorización revisada en `infrastructure/deployment-authorizations.yml`, además de declarar explícitamente sus servicios y repositorios fuente. Para topologías 2/3, usa proyectos Compose, redes, rutas, rutas de instalación, backups y GitHub Environments independientes según corresponda.
+Cada consumidor declara explícitamente sus servicios y repositorios fuente. Para topologías 2/3, usa proyectos Compose, redes, rutas, rutas de instalación, backups y GitHub Environments independientes según corresponda.

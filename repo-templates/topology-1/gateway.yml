@@ -1,0 +1,19 @@
+version: 1
+project_id: pb-central
+environment: central
+networks:
+  proxy: nginx-proxy-net
+  backend: purpleblue-backend
+  control: gateway-control-net
+public_hosts: [iam.example.com]
+iam:
+  issuer: https://iam.example.com
+  jwks_url: http://iam:8000/.well-known/jwks.json
+  api_base_url: https://iam.example.com
+routes:
+  - id: iam-api
+    hosts: [iam.example.com]
+    path_prefix: /api/iam
+    methods: [GET, POST]
+    upstream: {service: iam, port: 8000, path_prefix: /api/v1, network: backend}
+    auth: iam

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a caller's Compose infrastructure manifest against central authorization."""
+"""Validate the schema and deployment plan in a caller's Compose manifest."""
 
 from __future__ import annotations
 
@@ -91,6 +91,8 @@ def validate_source(declaration: object, label: str) -> dict:
                 continue
             if set(value) == {"public_keys_dir"} and isinstance(value["public_keys_dir"], str) and ENV_KEY.fullmatch(value["public_keys_dir"]):
                 continue
+            if set(value) == {"generated_secret_file"} and isinstance(value["generated_secret_file"], str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value["generated_secret_file"]):
+                continue
             raise ValueError(f"{label}.runtime.variables.{key} must reference one GitHub variable or a declared secret file")
         elif not isinstance(value, (str, int, bool)) or any(c in str(value) for c in "\r\n\0"):
             raise ValueError(f"{label}.runtime.variables.{key} must be single-line")
@@ -130,6 +132,20 @@ def validate_source(declaration: object, label: str) -> dict:
                 raise ValueError(f"{label}.runtime.json_files.{filename} must reference a GitHub variable or secret")
         elif not isinstance(variable_name, str) or not ENV_KEY.fullmatch(variable_name):
             raise ValueError(f"{label}.runtime.json_files.{filename} must reference a GitHub variable or secret")
+    managed_redis = runtime.get("managed_redis")
+    if managed_redis is not None:
+        if not isinstance(managed_redis, dict) or set(managed_redis) != {"service", "password_file", "runtime_json_file"}:
+            raise ValueError(f"{label}.runtime.managed_redis must declare service, password_file and runtime_json_file")
+        service = managed_redis["service"]
+        if not isinstance(service, str) or not IDENT.fullmatch(service):
+            raise ValueError(f"{label}.runtime.managed_redis.service must be a valid Compose service name")
+        if not isinstance(managed_redis["password_file"], str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", managed_redis["password_file"]):
+            raise ValueError(f"{label}.runtime.managed_redis.password_file must be a file name")
+        password_file = managed_redis["password_file"]
+        runtime_json_file = safe_runtime_path(managed_redis["runtime_json_file"], f"{label}.runtime.managed_redis.runtime_json_file")
+        if runtime_json_file not in json_files or password_file not in {value.get("generated_secret_file") for value in variables.values() if isinstance(value, dict)}:
+            raise ValueError(f"{label}.runtime.managed_redis must reference a generated password file and declared runtime JSON file")
+        managed_redis = {"service": service, "password_file": password_file, "runtime_json_file": runtime_json_file}
     config_files = source.get("config_files", {})
     if not isinstance(config_files, dict):
         raise ValueError(f"{label}.source.config_files must map caller files to source-relative destinations")
@@ -161,7 +177,7 @@ def validate_source(declaration: object, label: str) -> dict:
             "ref": ref,
             "compose": {"file": compose_file, "project": project, "services": services},
         },
-        "runtime": {"variables": variables, "secrets": secret_refs, "secret_files": normalized_secret_files, "json_files": json_files},
+        "runtime": {"variables": variables, "secrets": secret_refs, "secret_files": normalized_secret_files, "json_files": json_files, "managed_redis": managed_redis},
         "config_files": config_files,
         "migrations": migrations,
         "healthcheck": healthcheck,
@@ -170,15 +186,16 @@ def validate_source(declaration: object, label: str) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: validate_infrastructure_manifest.py CALLER_MANIFEST AUTHORIZATIONS")
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: validate_infrastructure_manifest.py CALLER_MANIFEST")
     manifest_path = Path(sys.argv[1])
     manifest = load_yaml(manifest_path)
-    authorizations = load_yaml(Path(sys.argv[2]))
-    if manifest.get("version") != 1 or authorizations.get("version") != 1:
-        raise ValueError("manifest and authorizations must use version: 1")
+    if manifest.get("version") != 1:
+        raise ValueError("manifest must use version: 1")
 
     repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not REPOSITORY.fullmatch(repository):
+        raise ValueError("GITHUB_REPOSITORY must be owner/repository")
     deployment_name = os.environ.get("DEPLOYMENT_NAME", "")
     infra = manifest.get("infrastructure")
     if not isinstance(infra, dict) or infra.get("runtime") != "docker-compose":
@@ -187,14 +204,6 @@ def main() -> int:
     if type(topology) is not int or topology not in {1, 2, 3}:
         raise ValueError("infrastructure.topology must be 1, 2, or 3")
 
-    repo_auth = authorizations.get("repositories", {}).get(repository)
-    if not isinstance(repo_auth, dict):
-        raise ValueError(f"repository {repository!r} is not authorized for infrastructure deployments")
-    if topology not in repo_auth.get("topologies", []):
-        raise ValueError(f"repository {repository!r} is not authorized for topology {topology}")
-    allowed_services = repo_auth.get("services", {})
-    if not isinstance(allowed_services, dict):
-        raise ValueError("central authorization services must map service IDs to source repositories")
     services = manifest.get("services")
     deployments = infra.get("deployments")
     service_deployments = infra.get("service_deployments", services)
@@ -203,7 +212,6 @@ def main() -> int:
     if deployment_name and deployment_name not in deployments:
         raise ValueError(f"deployment {deployment_name!r} is not declared in the manifest")
 
-    deployment_auth = repo_auth.get("deployments", {})
     resolved = []
     selected = None
     seen_projects: set[str] = set()
@@ -212,15 +220,11 @@ def main() -> int:
     for deployment_id, declaration in deployments.items():
         if not isinstance(deployment_id, str) or not IDENT.fullmatch(deployment_id):
             raise ValueError("deployment IDs must be lowercase Compose-safe identifiers")
-        allowed = deployment_auth.get(deployment_id)
-        if not isinstance(allowed, dict):
-            raise ValueError(f"deployment {deployment_id!r} is not authorized for repository {repository!r}")
         if not isinstance(declaration, dict):
             raise ValueError(f"infrastructure.deployments.{deployment_id} must be a mapping")
-        if declaration.get("github_environment") != allowed.get("github_environment"):
-            raise ValueError(f"deployment {deployment_id!r} github_environment does not match central authorization")
-        if declaration.get("host_profile") != allowed.get("host_profile"):
-            raise ValueError(f"deployment {deployment_id!r} host_profile does not match central authorization")
+        github_environment = declaration.get("github_environment")
+        if not isinstance(github_environment, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", github_environment):
+            raise ValueError(f"deployment {deployment_id!r} needs a valid github_environment name")
         role = declaration.get("role")
         if role not in {"central", "isolated-purpleblue", "business", "integrated"}:
             raise ValueError(f"deployment {deployment_id!r} has an invalid role")
@@ -244,8 +248,6 @@ def main() -> int:
         service_ids = declaration.get("services")
         if not isinstance(service_ids, list) or not service_ids or any(not isinstance(item, str) for item in service_ids) or len(service_ids) != len(set(service_ids)):
             raise ValueError(f"deployment {deployment_id!r}.services must be a non-empty unique list")
-        if set(service_ids) - set(allowed_services):
-            raise ValueError(f"deployment {deployment_id!r} requests services outside the central allowlist")
         resolved_services = {}
         service_projects: set[str] = set()
         service_paths: set[str] = set()
@@ -260,8 +262,6 @@ def main() -> int:
             if not isinstance(service_declaration, dict):
                 raise ValueError(f"service {service_id!r} has no infrastructure deployment declaration")
             resolved_services[service_id] = validate_source(service_declaration, f"infrastructure.service_deployments.{service_id}")
-            if resolved_services[service_id]["source"]["repository"] != allowed_services[service_id]:
-                raise ValueError(f"service {service_id!r} source repository is outside the central allowlist")
             compose_project = resolved_services[service_id]["source"]["compose"]["project"]
             if compose_project in service_projects:
                 raise ValueError(f"deployment {deployment_id!r} reuses a Compose project between services")
@@ -294,8 +294,7 @@ def main() -> int:
             "id": deployment_id,
             "role": role,
             "environment": environment,
-            "github_environment": allowed["github_environment"],
-            "host_profile": allowed["host_profile"],
+            "github_environment": github_environment,
             "project": project,
             "networks": networks,
             "gateway": gateway,
@@ -319,7 +318,7 @@ def main() -> int:
     if len(resolved) != len(deployments):
         raise ValueError("not all declared deployments were authorized")
     if deployment_name and selected is None:
-        raise ValueError(f"deployment {deployment_name!r} is not authorized")
+        raise ValueError(f"deployment {deployment_name!r} is not declared in the manifest")
     plan = {"topology": topology, "repository": repository, "deployment": selected or resolved[0]}
     encoded = json.dumps(plan, separators=(",", ":"))
     print(encoded)
