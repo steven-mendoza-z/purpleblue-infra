@@ -30,11 +30,12 @@ Para desplegar otro ambiente de un manifiesto que declare varios deployments, pa
 
 Configura estos valores en el GitHub Environment que autoriza el deployment. El manifiesto solo menciona nombres de variables y secretos; los valores se resuelven en Actions.
 
+Las versiones fijadas de Docker Engine, Docker CLI, containerd y Compose están en `ansible/group_vars/compose_hosts.yml`, separadas por codename Ubuntu (`jammy` y `noble`). Para cambiar una versión, actualiza ese archivo en una revisión de `purpleblue-infra`; no hace falta crear una variable de Environment.
+
 | Tipo | Nombre | Contenido |
 | --- | --- | --- |
 | Variable | `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_PORT` | VM existente y cuenta de despliegue con sudo sin contraseña. |
 | Variable | `DEPLOY_SSH_KNOWN_HOSTS`, `DEPLOY_SSH_FINGERPRINT` | Clave de host fijada y su fingerprint SHA256. |
-| Variable | `HOST_BOOTSTRAP_VARIABLES_JSON` | JSON con `docker_ce_version`, `docker_ce_cli_version`, `containerd_io_version` y `docker_compose_plugin_version`, fijados a versiones exactas disponibles para Debian/Ubuntu. |
 | Variable | `DEPLOYMENT_VARIABLE_VALUES_JSON` | JSON cuyos nombres son las variables citadas por los manifiestos de servicio. |
 | Secret | `DEPLOY_SSH_PRIVATE_KEY` | Clave SSH privada para la cuenta indicada por `DEPLOY_USER`. Se acepta PEM/OpenSSH o Base64 del texto de la clave. |
 | Secret opcional | `INFRA_REPOSITORY_TOKEN` | Token con `contents: read` para consultar este repositorio si es privado. En repositorios públicos se usa el `GITHUB_TOKEN` automáticamente. |

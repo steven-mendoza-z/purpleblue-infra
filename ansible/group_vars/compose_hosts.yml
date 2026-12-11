@@ -1,9 +1,17 @@
 ---
-# Exact package versions must exist in the selected Debian/Ubuntu Docker APT repo.
-docker_ce_version: ""
-docker_ce_cli_version: ""
-containerd_io_version: ""
-docker_compose_plugin_version: ""
+# Exact versions from Docker's official APT repository, selected by Ubuntu codename.
+# Update these pins in the repository after checking package availability.
+docker_package_versions:
+  jammy:
+    docker_ce_version: "5:29.10.2-1~ubuntu.22.04~jammy"
+    docker_ce_cli_version: "5:29.10.2-1~ubuntu.22.04~jammy"
+    containerd_io_version: "2.4.3-1~ubuntu.22.04~jammy"
+    docker_compose_plugin_version: "5.8.1-1~ubuntu.22.04~jammy"
+  noble:
+    docker_ce_version: "5:29.10.2-1~ubuntu.24.04~noble"
+    docker_ce_cli_version: "5:29.10.2-1~ubuntu.24.04~noble"
+    containerd_io_version: "2.4.3-1~ubuntu.24.04~noble"
+    docker_compose_plugin_version: "5.8.1-1~ubuntu.24.04~noble"
 
 purpleblue_deploy_user: work_steven_mendoza
 purpleblue_backup_service_user: iam-deploy

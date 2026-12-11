@@ -84,7 +84,6 @@ jobs:
     environment: ${{ needs.validate.outputs.github_environment }}
     env:
       ANSIBLE_ROOT: infra/ansible
-      HOST_BOOTSTRAP_VARIABLES_JSON: ${{ vars.HOST_BOOTSTRAP_VARIABLES_JSON }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER }}
       DEPLOY_SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
@@ -161,7 +160,6 @@ jobs:
       DEPLOYMENT_SECRET_VALUES_JSON: ${{ secrets.deployment_secret_values_json || secrets.DEPLOYMENT_SECRET_VALUES_JSON }}
       SOURCE_REPOSITORY_TOKENS_JSON: ${{ secrets.source_repository_tokens_json || secrets.SOURCE_REPOSITORY_TOKENS_JSON }}
       DEPLOYMENT_VARIABLE_VALUES_JSON: ${{ vars.DEPLOYMENT_VARIABLE_VALUES_JSON }}
-      HOST_BOOTSTRAP_VARIABLES_JSON: ${{ vars.HOST_BOOTSTRAP_VARIABLES_JSON }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.deploy_ssh_private_key || secrets.DEPLOY_SSH_PRIVATE_KEY }}
       BACKUP_PROFILE_SECRETS: ${{ secrets.backup_profile_secrets || secrets.BACKUP_PROFILE_SECRETS }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}

@@ -1,6 +1,8 @@
 # Despliegue central
 
-`.github/workflows/deploy-central.yml` valida `services/catalog.yml`, `environments/central/services.yml` y `environments/central/routes.yml` en cada push a `main`. Después despliega IAM y llama el workflow de Gateway. `erp` permanece `planned`, por lo que una selección que lo incluya falla antes de conectarse al servidor.
+`.github/workflows/deploy-central.yml` valida `services/catalog.yml`, `environments/central/services.yml` y `environments/central/routes.yml` en cada push a `main`. Después ejecuta el backup previo, llama el workflow reutilizable de IAM y luego el workflow de Gateway. `erp` permanece `planned`, por lo que una selección que lo incluya falla antes de conectarse al servidor.
+
+El workflow reutilizable de IAM se referencia desde este repositorio y recibe el SHA de acción y el SHA de código seleccionados en `environments/central/services.yml`. Habilita el acceso de `purpleblue-infra` a los workflows reutilizables en los ajustes de Actions de `iam-service`, y fija `uses: steven-mendoza-z/iam-service/.github/workflows/deploy.yml@main` a un SHA revisado antes de habilitar despliegues de producción.
 
 ## GitHub Environment `PurpleblueProduction`
 

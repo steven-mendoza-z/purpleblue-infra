@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import subprocess
 import tempfile
@@ -25,10 +24,6 @@ def main() -> int:
         key = base64.b64decode(key, validate=True).decode("utf-8")
     if not host or not user or not known_hosts or not fingerprint.startswith("SHA256:"):
         raise ValueError("host bootstrap requires the protected host, user, pinned host key and SSH key")
-    versions = json.loads(os.environ["HOST_BOOTSTRAP_VARIABLES_JSON"])
-    required = {"docker_ce_version", "docker_ce_cli_version", "containerd_io_version", "docker_compose_plugin_version"}
-    if not isinstance(versions, dict) or not required <= versions.keys() or any(not isinstance(versions[k], str) or not versions[k] for k in required):
-        raise ValueError("HOST_BOOTSTRAP_VARIABLES_JSON must include all four pinned Docker package versions")
     with tempfile.TemporaryDirectory(prefix="purpleblue-ansible-") as temp_dir:
         temp = Path(temp_dir)
         key_path, hosts_path = temp / "id", temp / "known_hosts"
@@ -60,7 +55,6 @@ def main() -> int:
         inventory_path, vars_path = temp / "inventory.yml", temp / "host-vars.json"
         inventory_path.write_text(yaml.safe_dump(inventory, sort_keys=False), encoding="utf-8")
         extra_vars = {
-            **versions,
             "purpleblue_deploy_user": user,
             "purpleblue_deploy_authorized_key": public_key,
         }
@@ -79,6 +73,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (OSError, KeyError, ValueError, subprocess.CalledProcessError, json.JSONDecodeError, yaml.YAMLError) as error:
+    except (OSError, KeyError, ValueError, subprocess.CalledProcessError, yaml.YAMLError) as error:
         print(str(error), file=os.sys.stderr)
         raise SystemExit(1) from None

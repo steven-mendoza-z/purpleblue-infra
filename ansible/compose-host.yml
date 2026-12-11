@@ -4,21 +4,26 @@
   become: true
   gather_facts: true
   tasks:
-    - name: Validate the host and pinned Docker package versions
+    - name: Validate the Ubuntu release has pinned Docker package versions
       ansible.builtin.assert:
         that:
-          - ansible_distribution in ['Ubuntu', 'Debian']
+          - ansible_distribution == 'Ubuntu'
+          - ansible_distribution_release in docker_package_versions
           - ansible_service_mgr == 'systemd'
           - purpleblue_deploy_user is match('^[a-z_][a-z0-9_-]{0,31}$')
           - purpleblue_backup_service_user is match('^[a-z_][a-z0-9_-]{0,31}$')
           - purpleblue_deploy_authorized_key is match('^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/=]+')
-          - docker_ce_version | length > 0
-          - docker_ce_cli_version | length > 0
-          - containerd_io_version | length > 0
-          - docker_compose_plugin_version | length > 0
         fail_msg: >-
-          Use Ubuntu/Debian with systemd and provide an authorized SSH public key
-          plus exact Docker package versions in the host/group variables.
+          Use Ubuntu 22.04 (jammy) or 24.04 (noble) with systemd and provide
+          an authorized SSH public key. Docker package pins are maintained in
+          ansible/group_vars/compose_hosts.yml.
+
+    - name: Select pinned Docker packages for this Ubuntu release
+      ansible.builtin.set_fact:
+        docker_ce_version: "{{ docker_package_versions[ansible_distribution_release].docker_ce_version }}"
+        docker_ce_cli_version: "{{ docker_package_versions[ansible_distribution_release].docker_ce_cli_version }}"
+        containerd_io_version: "{{ docker_package_versions[ansible_distribution_release].containerd_io_version }}"
+        docker_compose_plugin_version: "{{ docker_package_versions[ansible_distribution_release].docker_compose_plugin_version }}"
 
     - name: Map Ansible CPU architecture to Docker repository architecture
       ansible.builtin.set_fact:
