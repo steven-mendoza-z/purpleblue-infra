@@ -135,6 +135,7 @@ stage="$HOME/.purpleblue-deploy/compose"
 sudo install -d -o "$(id -un)" -g docker -m 0750 "$install_root"
 sudo install -d -o "$(id -un)" -g docker -m 0750 "$secret_root"
 mkdir -p "$HOME/nginx-infra/nginx"/{certs,vhost.d,html,conf.d,acme}
+mkdir -p "$stage/.runtime" "$stage/.runtime-secrets"
 legacy_redis_password=/etc/purpleblue-infra/steven-mendoza-z-purpleblue-deploy/production/gateway/persistent/redis_password
 if [[ ! -s "$secret_root/redis_password" ]] && sudo test -s "$legacy_redis_password"; then
   sudo install -o "$(id -un)" -g docker -m 0600 "$legacy_redis_password" "$secret_root/redis_password"
