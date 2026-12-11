@@ -133,7 +133,9 @@ EOF
 
   install -d -o "$DEPLOY_USER" -g docker -m 0750 \
     /srv/purpleblue /var/backups/purpleblue
-  install -d -o root -g root -m 0750 /etc/purpleblue
+  install -d -o root -g docker -m 0710 /etc/purpleblue
+  chown root:docker /etc/purpleblue
+  chmod 0710 /etc/purpleblue
 
   printf 'Prepared %s on Ubuntu %s (%s, %s).\n' \
     "$DEPLOY_USER" "${VERSION_ID:-unknown}" "$ubuntu_codename" "$docker_arch"

@@ -135,11 +135,13 @@ stage="$HOME/.purpleblue-deploy/compose"
 sudo install -d -o "$(id -un)" -g docker -m 0750 "$install_root"
 sudo install -d -o "$(id -un)" -g docker -m 0750 "$secret_root"
 mkdir -p "$HOME/nginx-infra/nginx"/{certs,vhost.d,html,conf.d,acme}
-if [[ ! -s "$secret_root/redis_password" && -s /etc/purpleblue-infra/steven-mendoza-z-purpleblue-deploy/production/gateway/persistent/redis_password ]]; then
-  cp /etc/purpleblue-infra/steven-mendoza-z-purpleblue-deploy/production/gateway/persistent/redis_password "$secret_root/redis_password"
+legacy_redis_password=/etc/purpleblue-infra/steven-mendoza-z-purpleblue-deploy/production/gateway/persistent/redis_password
+if [[ ! -s "$secret_root/redis_password" ]] && sudo test -s "$legacy_redis_password"; then
+  sudo install -o "$(id -un)" -g docker -m 0600 "$legacy_redis_password" "$secret_root/redis_password"
 fi
 if [[ ! -s "$secret_root/redis_password" ]]; then (umask 077; openssl rand -hex 32 > "$secret_root/redis_password"); fi
 chmod 600 "$secret_root/redis_password"
+install -m 0600 "$secret_root/redis_password" "$stage/.runtime-secrets/redis_password"
 printf '\nNGINX_DATA_DIR=%s\nGATEWAY_RUNTIME_UID=%s\nGATEWAY_RUNTIME_GID=%s\n' "$HOME/nginx-infra/nginx" "$(id -u)" "$(id -g)" >> "$stage/.env"
 python3 - "$secret_root/redis_password" "$stage/.runtime-secrets/iam_gateway_event_secret" "$stage/.runtime/gateway-runtime.json" <<'PY'
 import json, pathlib, sys
