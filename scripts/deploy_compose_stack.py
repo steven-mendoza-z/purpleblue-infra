@@ -38,10 +38,13 @@ def main() -> None:
         raise SystemExit("Usage: deploy_compose_stack.py CALLER_DIRECTORY")
     infra_root = Path(__file__).resolve().parents[1]
     caller_root = Path(sys.argv[1]).resolve()
-    compose_source = caller_root / "compose.yml"
+    compose_candidates = (caller_root / "compose.yml", caller_root / "docker-compose.yml")
+    compose_source = next((path for path in compose_candidates if path.is_file()), compose_candidates[0])
     gateway_source = caller_root / "gateway.yml"
     for source, label in ((compose_source, "Compose"), (gateway_source, "Gateway configuration")):
         if caller_root not in source.resolve().parents or not source.is_file():
+            if label == "Compose":
+                raise ValueError("Compose file is missing; expected compose.yml or docker-compose.yml at the repository root")
             raise ValueError(f"{label} file is missing or outside the repository")
     limits_source = infra_root / "templates/gateway-limits.conf"
     if not limits_source.is_file():
