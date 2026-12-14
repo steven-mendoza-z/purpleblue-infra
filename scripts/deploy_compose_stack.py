@@ -111,7 +111,7 @@ def main() -> None:
     for filename, value in secrets.items():
         path = package_dir / "compose/.runtime-secrets" / filename
         path.write_text(value.rstrip() + "\n", encoding="utf-8")
-        path.chmod(0o600)
+        path.chmod(0o444)
     for kid, encoded in public_keys.items():
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", kid) or not isinstance(encoded, str):
             raise ValueError("IAM_JWT_PUBLIC_KEYS_JSON has an invalid key entry")
@@ -142,7 +142,7 @@ if [[ ! -s "$secret_root/redis_password" ]] && sudo test -s "$legacy_redis_passw
 fi
 if [[ ! -s "$secret_root/redis_password" ]]; then (umask 077; openssl rand -hex 32 > "$secret_root/redis_password"); fi
 chmod 600 "$secret_root/redis_password"
-install -m 0600 "$secret_root/redis_password" "$stage/.runtime-secrets/redis_password"
+install -m 0444 "$secret_root/redis_password" "$stage/.runtime-secrets/redis_password"
 printf '\nNGINX_DATA_DIR=%s\nGATEWAY_RUNTIME_UID=%s\nGATEWAY_RUNTIME_GID=%s\n' "$HOME/nginx-infra/nginx" "$(id -u)" "$(id -g)" >> "$stage/.env"
 python3 - "$secret_root/redis_password" "$stage/.runtime-secrets/iam_gateway_event_secret" "$stage/.runtime/gateway-runtime.json" <<'PY'
 import json, pathlib, sys
